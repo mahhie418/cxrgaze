@@ -19,6 +19,7 @@ import cxrgaze.attributes
 import cxrgaze.boxes
 import cxrgaze.cohort
 import cxrgaze.configuration
+import cxrgaze.donors
 import cxrgaze.ellipses
 import cxrgaze.fixations
 import cxrgaze.labels
@@ -30,6 +31,9 @@ import cxrgaze.vindrcxr
 
 # Conversions between two saves of the record, so that a stopped run loses little.
 _BATCH = 500
+
+# Seed of the donors that the cohort command reports; training draws them with each model's seed.
+_SEED = 0
 
 def main(
     arguments: list[str] | None = None
@@ -86,6 +90,9 @@ def _cohort(
         settings = cxrgaze.configuration.load()
         readings = cxrgaze.reflacx.read(settings.cxrgaze_dataset_directory)
         splits = cxrgaze.split.assign(readings, generator = numpy.random.default_rng(cxrgaze.split.SEED))
+        members = [reading for reading in readings if splits.get(reading.reading) == 'train' and reading.gaze]
+        shuffled = cxrgaze.donors.shuffle(members, generator = numpy.random.default_rng(_SEED))
+        matched = cxrgaze.donors.match(members, generator = numpy.random.default_rng(_SEED))
         ellipses = {reading.reading: cxrgaze.ellipses.read(settings.cxrgaze_dataset_directory, reading) for reading in _track(readings, 'Reading ellipses')}
         fixations = {reading.reading: cxrgaze.fixations.read(settings.cxrgaze_dataset_directory, reading) for reading in _track(readings, 'Reading fixations') if reading.gaze}
         attributes = cxrgaze.attributes.read(settings.cxrgaze_dataset_directory, readings)
@@ -94,7 +101,7 @@ def _cohort(
         boxes = cxrgaze.boxes.read(settings.cxrgaze_dataset_directory, 'test')
         annotations = cxrgaze.boxes.read(settings.cxrgaze_dataset_directory, 'train')
 
-    except (cxrgaze.configuration.ConfigurationError, cxrgaze.reflacx.REFLACXError, cxrgaze.split.SplitError, cxrgaze.attributes.MIMICError, cxrgaze.vindrcxr.VinDrCXRError) as error:
+    except (cxrgaze.configuration.ConfigurationError, cxrgaze.reflacx.REFLACXError, cxrgaze.split.SplitError, cxrgaze.donors.DonorError, cxrgaze.attributes.MIMICError, cxrgaze.vindrcxr.VinDrCXRError) as error:
 
         print(f'ERROR: {error}', file = sys.stderr)
 
@@ -138,6 +145,7 @@ def _cohort(
     print(f'boxes: {sum(map(len, boxes.values()))} in {len(boxes)} test images, masks: {len(outlines)} (test positives), empty: {sum(outlines)}')
 
     _priors(groups['train'], ellipses, fixations, radiographs, annotations)
+    _donors(members, shuffled, matched)
 
     return 0
 
@@ -198,6 +206,19 @@ def _convert(
     print(f'ERROR: conversions failed: {', '.join(f'{name} {count}' for name, count in sorted(failures.items()))}', file = sys.stderr)
 
     return 1
+
+def _donors(
+    readings: list[cxrgaze.reflacx.Reading],
+    shuffled: dict[str, str],
+    matched: dict[str, str]
+) -> None:
+
+    patients = {reading.reading: reading.patient for reading in readings}
+    patterns = {reading.reading: cxrgaze.donors.pattern(reading) for reading in readings}
+
+    print()
+    print(f'shuffled donors (seed {_SEED}): {len(shuffled)} train readings, same patient: {sum(patients[recipient] == patients[donor] for recipient, donor in shuffled.items())}')
+    print(f'matched donors (seed {_SEED}): {len(matched)} train readings in {len(set(patterns.values()))} patterns, exact: {sum(patterns[recipient] == patterns[donor] for recipient, donor in matched.items())}, same patient: {sum(patients[recipient] == patients[donor] for recipient, donor in matched.items())}')
 
 def _priors(
     readings: list[cxrgaze.reflacx.Reading],
