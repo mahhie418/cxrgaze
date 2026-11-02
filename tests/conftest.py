@@ -5,6 +5,7 @@ import pathlib
 import pytest
 
 import cxrgaze.ellipses
+import cxrgaze.fixations
 import cxrgaze.labels
 import cxrgaze.reflacx
 
@@ -57,6 +58,25 @@ ELLIPSES = {
     ]
 }
 
+FIXATIONS = {
+    'P100R000001': [
+        ('0.0', '0.5', '15', '10', '4', '4', '0', '0', '30', '20'),
+        ('0.5', '0.75', '40', '10', '4', '4', '0', '0', '30', '20')
+    ],
+    'P300R000001': [
+        ('0', '0.25', '5', '5', '2', '2', '0', '0', '20', '30'),
+        ('0.25', '1', '10', '20', '2', '2', '0', '10', '20', '30')
+    ],
+    'P300R000002': [
+        ('0', '0.4', '10', '15', '3', '3', '0', '0', '20', '30')
+    ],
+    'P300R000003': [
+        ('0', '0.3', '10', '15', '3', '3', '0', '0', '20', '30'),
+        ('0.3', '0.5', '2', '28', '3', '3', '0', '0', '20', '30'),
+        ('0.5', '0.6', '18', '2', '3', '3', '0', '0', '20', '30')
+    ]
+}
+
 @pytest.fixture
 def dataset(
     tmp_path: pathlib.Path
@@ -84,5 +104,9 @@ def dataset(
             ellipses = [[*bounds, certainty, *[str(column == name) for column in LABELS[phase]]] for *bounds, certainty, name in ELLIPSES.get(reading[0], [])]
 
             with pathlib.Path(os.path.join(folder, cxrgaze.ellipses.FILE)).open('w', encoding = 'utf-8', newline = '') as file: csv.writer(file).writerows([['xmin', 'ymin', 'xmax', 'ymax', 'certainty', *LABELS[phase]], *ellipses])
+
+            if reading[0] not in FIXATIONS: continue
+
+            with pathlib.Path(os.path.join(folder, cxrgaze.fixations.FILE)).open('w', encoding = 'utf-8', newline = '') as file: csv.writer(file).writerows([['timestamp_start_fixation', 'timestamp_end_fixation', 'x_position', 'y_position', 'angular_resolution_x_pixels_per_degree', 'angular_resolution_y_pixels_per_degree', 'xmin_shown_from_image', 'ymin_shown_from_image', 'xmax_shown_from_image', 'ymax_shown_from_image'], *FIXATIONS[reading[0]]])
 
     return directory
