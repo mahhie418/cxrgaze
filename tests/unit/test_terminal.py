@@ -1,3 +1,6 @@
+import os
+import pathlib
+
 import pytest
 
 import cxrgaze.product
@@ -22,3 +25,70 @@ def test_terminal_command_missing(
 
     assert exception.value.code == 2
     assert 'required: <command>' in capsys.readouterr().err
+
+class TestTerminalCommandCohort:
+
+    def test_table(
+        self,
+        dataset: pathlib.Path,
+        tmp_path: pathlib.Path,
+        monkeypatch: pytest.MonkeyPatch,
+        capsys: pytest.CaptureFixture[str]
+    ) -> None:
+
+        directory = pathlib.Path(os.path.join(tmp_path, 'yyy'))
+        directory.mkdir()
+
+        monkeypatch.chdir(tmp_path)
+        monkeypatch.setenv('CXRGAZE_DATASET_DIRECTORY', str(dataset))
+        monkeypatch.setenv('CXRGAZE_COHORT_DIRECTORY', str(directory))
+
+        assert cxrgaze.terminal.main(['cohort']) == 0
+
+        output = capsys.readouterr()
+
+        assert output.out.startswith('reflacx.csv: 5 readings (phase 1: 1, phase 2: 1, phase 3: 3)\npatients: 4, images: 5, missing JPG files: 0\n')
+        assert '\n\nimages by view: AP 3, PA 2\nimages by sex: F 3, M 1, unknown 1\nimages by age band: <40 1, 40-59 1, 60-79 1, 80+ 1, unknown 1\n\n' in output.out
+        assert '\n\nphase 3 readings (patients): train 2 (1), validation 0 (0), test 1 (1)\n\n' in output.out
+        assert 'Atelectasis positives (certainty >= 3): train 2, validation 0, test 0\n' in output.out
+        assert 'Consolidation positives (certainty >= 3): train 0, validation 0, test 1\n' in output.out
+        assert output.out.endswith('\n\nellipses: 9 in 5 readings, masks: 6 (primary positives, certainty >= 3), empty: 0\nfixations: 8 in 4 readings, heatmaps: 4, empty: 0\n')
+        assert output.err == ''
+        assert pathlib.Path(os.path.join(directory, 'reflacx.csv')).is_file()
+
+    def test_missing(
+        self,
+        tmp_path: pathlib.Path,
+        monkeypatch: pytest.MonkeyPatch,
+        capsys: pytest.CaptureFixture[str]
+    ) -> None:
+
+        monkeypatch.chdir(tmp_path)
+        monkeypatch.delenv('CXRGAZE_DATASET_DIRECTORY', raising = False)
+        monkeypatch.delenv('CXRGAZE_COHORT_DIRECTORY', raising = False)
+
+        assert cxrgaze.terminal.main(['cohort']) == 1
+
+        output = capsys.readouterr()
+
+        assert output.out == ''
+        assert 'CXRGAZE_DATASET_DIRECTORY is required' in output.err
+
+    def test_failure(
+        self,
+        tmp_path: pathlib.Path,
+        monkeypatch: pytest.MonkeyPatch,
+        capsys: pytest.CaptureFixture[str]
+    ) -> None:
+
+        monkeypatch.chdir(tmp_path)
+        monkeypatch.setenv('CXRGAZE_DATASET_DIRECTORY', str(tmp_path))
+        monkeypatch.setenv('CXRGAZE_COHORT_DIRECTORY', str(tmp_path))
+
+        assert cxrgaze.terminal.main(['cohort']) == 1
+
+        output = capsys.readouterr()
+
+        assert output.out == ''
+        assert 'metadata_phase_1.csv is missing' in output.err
+        assert not pathlib.Path(os.path.join(tmp_path, 'reflacx.csv')).exists()
