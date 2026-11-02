@@ -48,6 +48,7 @@ class TestTerminalCommandCohort:
         output = capsys.readouterr()
 
         assert output.out.startswith('reflacx.csv: 5 readings (phase 1: 1, phase 2: 1, phase 3: 3)\npatients: 4, images: 5, missing JPG files: 0\n')
+        assert '\n\nimages by view: AP 3, PA 2\nimages by sex: F 3, M 1, unknown 1\nimages by age band: <40 1, 40-59 1, 60-79 1, 80+ 1, unknown 1\n\n' in output.out
         assert '\n\nphase 3 readings (patients): train 2 (1), validation 0 (0), test 1 (1)\n\n' in output.out
         assert 'Atelectasis positives (certainty >= 3): train 2, validation 0, test 0\n' in output.out
         assert 'Consolidation positives (certainty >= 3): train 0, validation 0, test 1\n' in output.out

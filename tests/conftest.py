@@ -1,9 +1,11 @@
 import csv
+import gzip
 import os
 import pathlib
 
 import pytest
 
+import cxrgaze.attributes
 import cxrgaze.ellipses
 import cxrgaze.fixations
 import cxrgaze.labels
@@ -58,6 +60,22 @@ ELLIPSES = {
     ]
 }
 
+IMAGES = [
+    ('xxx1', '10000001', '50000001', 'PA', '21500101'),
+    ('xxx2', '10000002', '50000002', 'AP', '21500101'),
+    ('xxx3', '10000003', '50000003', 'AP', '21600101'),
+    ('xxx4', '10000003', '50000004', 'PA', '21700101'),
+    ('xxx5', '11000004', '50000005', 'AP', '21800101'),
+    ('xxx9', '19999999', '59999999', 'LATERAL', '21800101')
+]
+
+PATIENTS = [
+    ('10000001', 'F', '30', '2150'),
+    ('10000002', 'M', '58', '2149'),
+    ('10000003', 'F', '79', '2160'),
+    ('19999999', 'M', '40', '2150')
+]
+
 FIXATIONS = {
     'P100R000001': [
         ('0.0', '0.5', '15', '10', '4', '4', '0', '0', '30', '20'),
@@ -108,5 +126,17 @@ def dataset(
             if reading[0] not in FIXATIONS: continue
 
             with pathlib.Path(os.path.join(folder, cxrgaze.fixations.FILE)).open('w', encoding = 'utf-8', newline = '') as file: csv.writer(file).writerows([['timestamp_start_fixation', 'timestamp_end_fixation', 'x_position', 'y_position', 'angular_resolution_x_pixels_per_degree', 'angular_resolution_y_pixels_per_degree', 'xmin_shown_from_image', 'ymin_shown_from_image', 'xmax_shown_from_image', 'ymax_shown_from_image'], *FIXATIONS[reading[0]]])
+
+    tables = [
+        (cxrgaze.attributes.METADATA, [['dicom_id', 'subject_id', 'study_id', 'ViewPosition', 'StudyDate'], *IMAGES]),
+        (cxrgaze.attributes.PATIENTS, [['subject_id', 'gender', 'anchor_age', 'anchor_year'], *PATIENTS])
+    ]
+
+    for table, rows in tables:
+
+        path = pathlib.Path(os.path.join(directory, *table))
+        path.parent.mkdir(parents = True, exist_ok = True)
+
+        with gzip.open(path, 'wt', encoding = 'utf-8', newline = '') as file: csv.writer(file).writerows(rows)
 
     return directory

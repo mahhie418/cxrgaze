@@ -9,6 +9,7 @@ import numpy.random
 import rich.console
 import rich.progress
 
+import cxrgaze.attributes
 import cxrgaze.cohort
 import cxrgaze.configuration
 import cxrgaze.ellipses
@@ -63,22 +64,31 @@ def _cohort(
         splits = cxrgaze.split.assign(readings, generator = numpy.random.default_rng(cxrgaze.split.SEED))
         ellipses = {reading.reading: cxrgaze.ellipses.read(settings.cxrgaze_dataset_directory, reading) for reading in _track(readings, 'Reading ellipses')}
         fixations = {reading.reading: cxrgaze.fixations.read(settings.cxrgaze_dataset_directory, reading) for reading in _track(readings, 'Reading fixations') if reading.gaze}
+        attributes = cxrgaze.attributes.read(settings.cxrgaze_dataset_directory, readings)
 
-    except (cxrgaze.configuration.ConfigurationError, cxrgaze.reflacx.REFLACXError, cxrgaze.split.SplitError) as error:
+    except (cxrgaze.configuration.ConfigurationError, cxrgaze.reflacx.REFLACXError, cxrgaze.split.SplitError, cxrgaze.attributes.MIMICError) as error:
 
         print(f'ERROR: {error}', file = sys.stderr)
 
         return 1
 
-    path = cxrgaze.cohort.save(readings, splits, settings.cxrgaze_cohort_directory)
+    path = cxrgaze.cohort.save(readings, splits, attributes, settings.cxrgaze_cohort_directory)
     phases = collections.Counter(reading.phase for reading in readings)
     groups = {name: [reading for reading in readings if splits.get(reading.reading) == name] for name in cxrgaze.split.SPLITS}
     absences = {reading.image for reading in _track(readings, 'Checking files') if not cxrgaze.reflacx.locate(settings.cxrgaze_dataset_directory, reading).is_file()}
     masks = [not cxrgaze.ellipses.draw(ellipses[reading.reading], label, reading).any() for reading in _track(readings, 'Drawing masks') for label in cxrgaze.labels.DISEASES if (reading.certainties[label] or 0) >= cxrgaze.labels.THRESHOLD]
     heatmaps = [not cxrgaze.fixations.draw(fixations[reading.reading], reading).any() for reading in _track(readings, 'Drawing heatmaps') if reading.gaze]
+    images = {reading.image: attributes[reading.reading] for reading in readings}.values()
+    views = collections.Counter(image.view or 'unknown' for image in images)
+    sexes = collections.Counter(image.sex or 'unknown' for image in images)
+    bands = collections.Counter('unknown' if image.age is None else cxrgaze.attributes.band(image.age) for image in images)
 
     print(f'{path.name}: {len(readings)} readings ({', '.join(f'phase {phase}: {count}' for phase, count in sorted(phases.items()))})')
     print(f'patients: {len({reading.patient for reading in readings})}, images: {len({reading.image for reading in readings})}, missing JPG files: {len(absences)}')
+    print()
+    print(f'images by view: {', '.join(f'{name} {count}' for name, count in sorted(views.items()))}')
+    print(f'images by sex: {', '.join(f'{name} {sexes[name]}' for name in (*cxrgaze.attributes.SEXES, 'unknown'))}')
+    print(f'images by age band: {', '.join(f'{name} {bands[name]}' for name in (*cxrgaze.attributes.BANDS, 'unknown'))}')
     print()
     print(f'phase {cxrgaze.reflacx.MAIN} readings (patients): {', '.join(f'{name} {len(members)} ({len({reading.patient for reading in members})})' for name, members in groups.items())}')
     print()
