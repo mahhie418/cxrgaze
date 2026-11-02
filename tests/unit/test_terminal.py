@@ -45,6 +45,11 @@ class TestTerminalCommandCohort:
         monkeypatch.setenv('CXRGAZE_COHORT_DIRECTORY', str(directory))
         monkeypatch.setenv('CXRGAZE_CACHE_DIRECTORY', str(directory))
 
+        for source in cxrgaze.vindrcxr.scan(dataset): cxrgaze.vindrcxr.locate(pathlib.Path(os.path.join(directory, cxrgaze.vindrcxr.FOLDER)), source).parent.mkdir(parents = True, exist_ok = True)
+
+        conversions = [cxrgaze.vindrcxr.convert(source, cxrgaze.vindrcxr.locate(pathlib.Path(os.path.join(directory, cxrgaze.vindrcxr.FOLDER)), source)) for source in cxrgaze.vindrcxr.scan(dataset)]
+        cxrgaze.vindrcxr.save(pathlib.Path(os.path.join(directory, cxrgaze.vindrcxr.FOLDER)), conversions)
+
         assert cxrgaze.terminal.main(['cohort']) == 0
 
         output = capsys.readouterr()
@@ -54,9 +59,14 @@ class TestTerminalCommandCohort:
         assert '\n\nphase 3 readings (patients): train 2 (1), validation 0 (0), test 1 (1)\n\n' in output.out
         assert 'Atelectasis positives (certainty >= 3): train 2, validation 0, test 0\n' in output.out
         assert 'Consolidation positives (certainty >= 3): train 0, validation 0, test 1\n' in output.out
-        assert output.out.endswith('\n\nellipses: 9 in 5 readings, masks: 6 (primary positives, certainty >= 3), empty: 0\nfixations: 8 in 4 readings, heatmaps: 4, empty: 0\n')
+        assert '\n\nellipses: 9 in 5 readings, masks: 6 (primary positives, certainty >= 3), empty: 0\nfixations: 8 in 4 readings, heatmaps: 4, empty: 0\n\n' in output.out
+        assert '\n\nvindr-cxr.csv: 3 images (train: 2, test: 1)\n\n' in output.out
+        assert 'Enlarged cardiac silhouette positives (2 or more of 3 readers in train): train 1, test 0\n' in output.out
+        assert 'Pleural abnormality positives (2 or more of 3 readers in train): train 1, test 1\n' in output.out
+        assert output.out.endswith('Pneumothorax positives (2 or more of 3 readers in train): train 0, test 0\n')
         assert output.err == ''
         assert pathlib.Path(os.path.join(directory, 'reflacx.csv')).is_file()
+        assert pathlib.Path(os.path.join(directory, 'vindr-cxr.csv')).is_file()
 
     def test_missing(
         self,

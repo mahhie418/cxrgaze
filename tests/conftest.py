@@ -149,6 +149,18 @@ def radiograph(
 
     return dicom
 
+FINDINGS = ['Atelectasis', 'Cardiomegaly', 'Consolidation', 'Nodule/Mass', 'Pleural effusion', 'Pleural thickening', 'Pneumothorax', 'No finding']
+
+MARKS = [
+    ('train', 'xxx1', 'R1', {'Cardiomegaly', 'Pleural effusion'}),
+    ('train', 'xxx1', 'R2', {'Cardiomegaly', 'Pleural thickening'}),
+    ('train', 'xxx1', 'R3', {'No finding'}),
+    ('train', 'xxx2', 'R1', {'Atelectasis'}),
+    ('train', 'xxx2', 'R2', {'No finding'}),
+    ('train', 'xxx2', 'R3', {'No finding'}),
+    ('test', 'xxx3', '', {'Nodule/Mass', 'Pleural thickening'})
+]
+
 @pytest.fixture
 def dataset(
     tmp_path: pathlib.Path
@@ -198,5 +210,15 @@ def dataset(
         path = pathlib.Path(os.path.join(directory, *cxrgaze.vindrcxr.ROOT, split, f'{image}.dicom'))
         path.parent.mkdir(parents = True, exist_ok = True)
         radiograph(numpy.array(pixels, dtype = numpy.uint16), photometric, bits).save_as(path, enforce_file_format = True)
+
+    annotations = pathlib.Path(os.path.join(directory, *cxrgaze.vindrcxr.ROOT, cxrgaze.vindrcxr.ANNOTATIONS))
+    annotations.mkdir()
+
+    for split in cxrgaze.vindrcxr.SPLITS:
+
+        readers = ['rad_id'] if split == 'train' else []
+        rows = [[image, *([reader] if readers else []), *[str(int(finding in findings)) for finding in FINDINGS]] for part, image, reader, findings in MARKS if part == split]
+
+        with pathlib.Path(os.path.join(annotations, f'image_labels_{split}.csv')).open('w', encoding = 'utf-8', newline = '') as file: csv.writer(file).writerows([['image_id', *readers, *FINDINGS], *rows])
 
     return directory

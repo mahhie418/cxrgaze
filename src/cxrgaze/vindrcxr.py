@@ -1,5 +1,6 @@
-"""Images of VinDr-CXR and their conversion from DICOM to JPG."""
+"""Images of VinDr-CXR, their conversion from DICOM to JPG and their primary disease labels."""
 
+import collections
 import collections.abc
 import csv
 import dataclasses
@@ -13,11 +14,28 @@ import numpy.typing
 import pydicom
 
 ROOT = ('physionet.org', 'files', 'vindr-cxr', '1.0.0')
+ANNOTATIONS = 'annotations'
 SPLITS = ('train', 'test')
 
 # Folder of the JPGs and their record, under the cache directory.
 FOLDER = 'vindr-cxr'
 RECORD = 'conversions.csv'
+
+TABLE = 'vindr-cxr.csv'
+
+# VinDr-CXR labels behind each primary disease, through CheXpert's labels.
+SOURCES = {
+    'Atelectasis': ('Atelectasis',),
+    'Consolidation': ('Consolidation',),
+    'Enlarged cardiac silhouette': ('Cardiomegaly',),
+    'Lung nodule or mass': ('Nodule/Mass',),
+    'Pleural abnormality': ('Pleural effusion', 'Pleural thickening'),
+    'Pneumothorax': ('Pneumothorax',)
+}
+
+# Readers of the three who must mark a training image: the majority vote that
+# the VinDr-CXR paper uses for its label counts (Nguyen et al. 2022, Table 2).
+QUORUM = 2
 
 class VinDrCXRError(Exception):
 
@@ -47,6 +65,25 @@ class Conversion:
     bits: int
     width: int
     height: int
+
+@dataclasses.dataclass(frozen = True, kw_only = True, slots = True)
+class Image:
+
+    """One VinDr-CXR image with its size and primary disease labels.
+
+    Attributes:
+        image: VinDr-CXR image identifier.
+        split: VinDr-CXR split of the image: train or test.
+        width: Image width in pixels.
+        height: Image height in pixels.
+        labels: Whether each primary disease (see SOURCES) is present.
+    """
+
+    image: str
+    split: str
+    width: int
+    height: int
+    labels: dict[str, bool]
 
 def scan(
     dataset: pathlib.Path
@@ -219,6 +256,125 @@ def save(
     draft.replace(path)
 
     return path
+
+def describe(
+    dataset: pathlib.Path,
+    conversions: collections.abc.Mapping[str, Conversion]
+) -> list[Image]:
+
+    """Reads the primary disease labels of every image, with its size from its conversion.
+
+    A disease is present in a test image when the consensus marks one of its
+    VinDr-CXR labels, and in a training image when QUORUM of the three readers
+    each mark one of them.
+
+    Args:
+        dataset: Directory that holds the physionet.org download tree.
+        conversions: Conversions by image identifier (see read).
+
+    Returns:
+        The images, split by split in the order of the label tables.
+
+    Raises:
+        VinDrCXRError: A label table is missing, lacks a column or has values
+                       other than 0 and 1, or an image has no conversion.
+                       Messages give counts, never values.
+    """
+
+    images = []
+    absences = 0
+
+    for split in SPLITS:
+
+        quorum = QUORUM if split == 'train' else 1
+
+        for image, votes in _count(dataset, split).items():
+
+            if (conversion := conversions.get(image)) is None:
+
+                absences += 1
+
+                continue
+
+            images.append(Image(image = image, split = split, width = conversion.width, height = conversion.height, labels = {disease: votes[disease] >= quorum for disease in SOURCES}))
+
+    if absences: raise VinDrCXRError(f'{RECORD} lacks images, so run the convert command first: {absences}')
+
+    return images
+
+def write(
+    images: collections.abc.Iterable[Image],
+    directory: pathlib.Path
+) -> pathlib.Path:
+
+    """Writes the VinDr-CXR cohort table, replacing an earlier one.
+
+    Args:
+        images: Images to write, one row each, with one column per primary disease.
+        directory: Directory of the cohort tables.
+
+    Returns:
+        The written file.
+    """
+
+    path = pathlib.Path(os.path.join(directory, TABLE))
+    draft = pathlib.Path(os.path.join(directory, f'.{TABLE}'))
+
+    with draft.open('w', encoding = 'utf-8', newline = '') as file:
+
+        writer = csv.DictWriter(file, fieldnames = ['image', 'split', 'width', 'height', *SOURCES], lineterminator = '\n')
+        writer.writeheader()
+        writer.writerows({'image': image.image, 'split': image.split, 'width': image.width, 'height': image.height, **{disease: int(present) for disease, present in image.labels.items()}} for image in images)
+
+    draft.replace(path)
+
+    return path
+
+def _count(
+    dataset: pathlib.Path,
+    split: str
+) -> dict[str, collections.Counter[str]]:
+
+    name = f'image_labels_{split}.csv'
+    path = pathlib.Path(os.path.join(dataset, *ROOT, ANNOTATIONS, name))
+
+    if not path.is_file(): raise VinDrCXRError(f'{name} is missing')
+
+    with path.open(encoding = 'utf-8', newline = '') as file:
+
+        reader = csv.DictReader(file)
+        rows = list(reader)
+
+    if (missing := sorted({'image_id', *(source for sources in SOURCES.values() for source in sources)} - set(reader.fieldnames or []))): raise VinDrCXRError(f'{name} lacks columns: {', '.join(missing)}')
+
+    votes = {}
+    failures = 0
+
+    for row in rows:
+
+        try:
+
+            flags = {source: _flag(row[source]) for sources in SOURCES.values() for source in sources}
+
+        except ValueError:
+
+            failures += 1
+
+            continue
+
+        votes.setdefault(row['image_id'], collections.Counter()).update(disease for disease, sources in SOURCES.items() if any(flags[source] for source in sources))
+
+    if failures: raise VinDrCXRError(f'{name} has rows that cannot be read: {failures}')
+
+    return votes
+
+def _flag(
+    value: str
+) -> bool:
+
+    if (number := float(value)) not in (0, 1): raise ValueError
+
+    return number == 1
 
 def _parse(
     row: dict[str, str]

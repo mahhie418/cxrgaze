@@ -56,7 +56,7 @@ def _build() -> argparse.ArgumentParser:
     parser.add_argument('--version', action = 'version', version = f'%(prog)s {cxrgaze.product.VERSION}')
 
     commands = parser.add_subparsers(title = 'commands', metavar = '<command>', required = True)
-    cohort = commands.add_parser('cohort', help = 'write the REFLACX cohort table')
+    cohort = commands.add_parser('cohort', help = 'write the REFLACX and VinDr-CXR cohort tables')
     cohort.set_defaults(handler = _cohort)
     conversion = commands.add_parser('convert', help = 'convert the VinDr-CXR DICOM files to JPG')
     conversion.set_defaults(handler = _convert)
@@ -75,14 +75,17 @@ def _cohort(
         ellipses = {reading.reading: cxrgaze.ellipses.read(settings.cxrgaze_dataset_directory, reading) for reading in _track(readings, 'Reading ellipses')}
         fixations = {reading.reading: cxrgaze.fixations.read(settings.cxrgaze_dataset_directory, reading) for reading in _track(readings, 'Reading fixations') if reading.gaze}
         attributes = cxrgaze.attributes.read(settings.cxrgaze_dataset_directory, readings)
+        conversions = cxrgaze.vindrcxr.read(pathlib.Path(os.path.join(settings.cxrgaze_cache_directory, cxrgaze.vindrcxr.FOLDER)))
+        radiographs = cxrgaze.vindrcxr.describe(settings.cxrgaze_dataset_directory, conversions)
 
-    except (cxrgaze.configuration.ConfigurationError, cxrgaze.reflacx.REFLACXError, cxrgaze.split.SplitError, cxrgaze.attributes.MIMICError) as error:
+    except (cxrgaze.configuration.ConfigurationError, cxrgaze.reflacx.REFLACXError, cxrgaze.split.SplitError, cxrgaze.attributes.MIMICError, cxrgaze.vindrcxr.VinDrCXRError) as error:
 
         print(f'ERROR: {error}', file = sys.stderr)
 
         return 1
 
     path = cxrgaze.cohort.save(readings, splits, attributes, settings.cxrgaze_cohort_directory)
+    table = cxrgaze.vindrcxr.write(radiographs, settings.cxrgaze_cohort_directory)
     phases = collections.Counter(reading.phase for reading in readings)
     groups = {name: [reading for reading in readings if splits.get(reading.reading) == name] for name in cxrgaze.split.SPLITS}
     absences = {reading.image for reading in _track(readings, 'Checking files') if not cxrgaze.reflacx.locate(settings.cxrgaze_dataset_directory, reading).is_file()}
@@ -108,6 +111,11 @@ def _cohort(
     print()
     print(f'ellipses: {sum(map(len, ellipses.values()))} in {len(ellipses)} readings, masks: {len(masks)} (primary positives, certainty >= {cxrgaze.labels.THRESHOLD}), empty: {sum(masks)}')
     print(f'fixations: {sum(map(len, fixations.values()))} in {len(fixations)} readings, heatmaps: {len(heatmaps)}, empty: {sum(heatmaps)}')
+    print()
+    print(f'{table.name}: {len(radiographs)} images ({', '.join(f'{split}: {sum(radiograph.split == split for radiograph in radiographs)}' for split in cxrgaze.vindrcxr.SPLITS)})')
+    print()
+
+    for label in cxrgaze.labels.DISEASES: print(f'{label} positives ({cxrgaze.vindrcxr.QUORUM} or more of 3 readers in train): {', '.join(f'{split} {sum(radiograph.labels[label] for radiograph in radiographs if radiograph.split == split)}' for split in cxrgaze.vindrcxr.SPLITS)}')
 
     return 0
 

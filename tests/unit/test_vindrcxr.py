@@ -1,3 +1,4 @@
+import csv
 import hashlib
 import os
 import pathlib
@@ -6,7 +7,16 @@ import cv2
 import numpy
 import pytest
 
+import cxrgaze.labels
 import cxrgaze.vindrcxr
+
+CONVERSIONS = {image: cxrgaze.vindrcxr.Conversion(image = image, split = split, source = 'xxx', target = 'xxx', photometric = 'MONOCHROME2', bits = 12, width = 3, height = 2) for image, split in (('xxx1', 'train'), ('xxx2', 'train'), ('xxx3', 'test'))}
+
+CELLS = [
+    ('2', 'image_labels_test.csv has rows that cannot be read: 1'),
+    ('xxx', 'image_labels_test.csv has rows that cannot be read: 1'),
+    (None, 'image_labels_test.csv lacks columns: Pneumothorax')
+]
 
 def digest(
     path: pathlib.Path
@@ -83,3 +93,61 @@ def test_vindrcxr_record_missing(
 ) -> None:
 
     assert cxrgaze.vindrcxr.read(tmp_path) == {}
+
+def test_vindrcxr_label_sources() -> None:
+
+    assert tuple(cxrgaze.vindrcxr.SOURCES) == cxrgaze.labels.DISEASES
+
+def test_vindrcxr_image_description(
+    dataset: pathlib.Path
+) -> None:
+
+    images = cxrgaze.vindrcxr.describe(dataset, CONVERSIONS)
+    labels = {image.image: {disease for disease, present in image.labels.items() if present} for image in images}
+
+    assert [(image.image, image.split, image.width, image.height) for image in images] == [('xxx1', 'train', 3, 2), ('xxx2', 'train', 3, 2), ('xxx3', 'test', 3, 2)]
+    assert labels == {'xxx1': {'Enlarged cardiac silhouette', 'Pleural abnormality'}, 'xxx2': set(), 'xxx3': {'Lung nodule or mass', 'Pleural abnormality'}}
+
+def test_vindrcxr_conversion_missing(
+    dataset: pathlib.Path
+) -> None:
+
+    conversions = {image: conversion for image, conversion in CONVERSIONS.items() if image != 'xxx2'}
+
+    with pytest.raises(cxrgaze.vindrcxr.VinDrCXRError, match = r'conversions\.csv lacks images, so run the convert command first: 1'): cxrgaze.vindrcxr.describe(dataset, conversions)
+
+@pytest.mark.parametrize(('value', 'message'), CELLS)
+def test_vindrcxr_cell_invalid(
+    value: str | None,
+    message: str,
+    dataset: pathlib.Path
+) -> None:
+
+    path = pathlib.Path(os.path.join(dataset, *cxrgaze.vindrcxr.ROOT, cxrgaze.vindrcxr.ANNOTATIONS, 'image_labels_test.csv'))
+
+    with path.open(encoding = 'utf-8', newline = '') as stream: rows = list(csv.DictReader(stream))
+
+    columns = [name for name in rows[0] if value is not None or name != 'Pneumothorax']
+    rows[0]['Pneumothorax'] = value or ''
+
+    with path.open('w', encoding = 'utf-8', newline = '') as stream:
+
+        writer = csv.DictWriter(stream, fieldnames = columns, extrasaction = 'ignore')
+        writer.writeheader()
+        writer.writerows(rows)
+
+    with pytest.raises(cxrgaze.vindrcxr.VinDrCXRError, match = message): cxrgaze.vindrcxr.describe(dataset, CONVERSIONS)
+
+def test_vindrcxr_table_writing(
+    dataset: pathlib.Path,
+    tmp_path: pathlib.Path
+) -> None:
+
+    path = cxrgaze.vindrcxr.write(cxrgaze.vindrcxr.describe(dataset, CONVERSIONS), tmp_path)
+
+    with path.open(encoding = 'utf-8', newline = '') as file: rows = list(csv.DictReader(file))
+
+    assert path == pathlib.Path(os.path.join(tmp_path, 'vindr-cxr.csv'))
+    assert rows[0] == {'image': 'xxx1', 'split': 'train', 'width': '3', 'height': '2', **dict.fromkeys(cxrgaze.labels.DISEASES, '0'), 'Enlarged cardiac silhouette': '1', 'Pleural abnormality': '1'}
+    assert [row['split'] for row in rows] == ['train', 'train', 'test']
+    assert not pathlib.Path(os.path.join(tmp_path, '.vindr-cxr.csv')).exists()
