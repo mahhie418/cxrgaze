@@ -4,13 +4,17 @@ import pathlib
 
 import pytest
 
+import cxrgaze.labels
 import cxrgaze.reflacx
+
+COLUMNS = ['split', 'Atelectasis']
 
 CELLS = [
     ('split', 'xxx'),
     ('eye_tracking_data_discarded', 'xxx'),
     ('image_size_x', 'xxx'),
-    ('image', 'xxx/xxx.dcm')
+    ('image', 'xxx/xxx.dcm'),
+    ('Atelectasis', '6')
 ]
 
 def rewrite(
@@ -37,12 +41,15 @@ def test_reflacx_metadata_reading(
 ) -> None:
 
     readings = cxrgaze.reflacx.read(dataset)
-    expected = cxrgaze.reflacx.Reading(reading = 'P200R000001', phase = 2, patient = '10000002', study = 's50000002', image = 'xxx2', width = 30, height = 20, partition = 'test', gaze = False)
+    certainties: dict[str, int | None] = dict.fromkeys(cxrgaze.labels.LABELS, 0)
+    expected = cxrgaze.reflacx.Reading(reading = 'P200R000001', phase = 2, patient = '10000002', study = 's50000002', image = 'xxx2', width = 30, height = 20, partition = 'test', gaze = False, certainties = certainties)
 
     assert [reading.phase for reading in readings] == [1, 2, 3, 3, 3]
     assert [reading.partition for reading in readings] == ['train', 'test', 'train', 'validate', 'test']
     assert [reading.gaze for reading in readings] == [True, False, True, True, True]
     assert readings[1] == expected
+    assert readings[2].certainties['Atelectasis'] == 5
+    assert readings[0].certainties['Lung nodule or mass'] == 4
 
 def test_reflacx_image_location(
     dataset: pathlib.Path
@@ -62,13 +69,15 @@ def test_reflacx_metadata_missing(
 
     with pytest.raises(cxrgaze.reflacx.REFLACXError, match = r'metadata_phase_2\.csv is missing'): cxrgaze.reflacx.read(dataset)
 
+@pytest.mark.parametrize('column', COLUMNS)
 def test_reflacx_column_missing(
+    column: str,
     dataset: pathlib.Path
 ) -> None:
 
-    rewrite(dataset, 'split', None)
+    rewrite(dataset, column, None)
 
-    with pytest.raises(cxrgaze.reflacx.REFLACXError, match = 'lacks columns: split'): cxrgaze.reflacx.read(dataset)
+    with pytest.raises(cxrgaze.reflacx.REFLACXError, match = f'lacks columns: {column}'): cxrgaze.reflacx.read(dataset)
 
 @pytest.mark.parametrize(('column', 'value'), CELLS)
 def test_reflacx_cell_invalid(

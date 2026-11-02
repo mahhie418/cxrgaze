@@ -10,6 +10,7 @@ import rich.progress
 
 import cxrgaze.cohort
 import cxrgaze.configuration
+import cxrgaze.labels
 import cxrgaze.product
 import cxrgaze.reflacx
 
@@ -64,10 +65,13 @@ def _cohort(
 
     path = cxrgaze.cohort.save(readings, settings.cxrgaze_cohort_directory)
     phases = collections.Counter(reading.phase for reading in readings)
+    positives = {label: sum((reading.certainties[label] or 0) >= cxrgaze.labels.THRESHOLD for reading in readings if reading.phase == cxrgaze.reflacx.MAIN) for label in cxrgaze.labels.DISEASES}
     absences = {reading.image for reading in _track(readings, 'Checking files') if not cxrgaze.reflacx.locate(settings.cxrgaze_dataset_directory, reading).is_file()}
 
     print(f'{path.name}: {len(readings)} readings ({', '.join(f'phase {phase}: {count}' for phase, count in sorted(phases.items()))})')
     print(f'patients: {len({reading.patient for reading in readings})}, images: {len({reading.image for reading in readings})}, missing JPG files: {len(absences)}')
+    print()
+    print(f'phase {cxrgaze.reflacx.MAIN} positives (certainty >= {cxrgaze.labels.THRESHOLD}): {', '.join(f'{label} {count}' for label, count in positives.items())}')
 
     return 0
 

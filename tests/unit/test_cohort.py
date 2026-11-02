@@ -3,6 +3,7 @@ import os
 import pathlib
 
 import cxrgaze.cohort
+import cxrgaze.labels
 import cxrgaze.reflacx
 
 def test_cohort_table_writing(
@@ -12,13 +13,15 @@ def test_cohort_table_writing(
 
     readings = cxrgaze.reflacx.read(dataset)
     path = cxrgaze.cohort.save(readings, tmp_path)
-    expected = {'reading': 'P200R000001', 'phase': '2', 'patient': '10000002', 'study': 's50000002', 'image': 'xxx2', 'width': '30', 'height': '20', 'partition': 'test', 'gaze': 'False'}
+    expected = {'reading': 'P200R000001', 'phase': '2', 'patient': '10000002', 'study': 's50000002', 'image': 'xxx2', 'width': '30', 'height': '20', 'partition': 'test', 'gaze': 'False', **dict.fromkeys(cxrgaze.labels.LABELS, '0')}
 
     with path.open(encoding = 'utf-8', newline = '') as file: rows = list(csv.DictReader(file))
 
     assert path == pathlib.Path(os.path.join(tmp_path, 'reflacx.csv'))
     assert [row['reading'] for row in rows] == [reading.reading for reading in readings]
     assert rows[1] == expected
+    assert rows[0]['Lung nodule or mass'] == '4'
+    assert rows[0]['Enlarged hilum'] == ''
     assert not pathlib.Path(os.path.join(tmp_path, '.reflacx.csv')).exists()
 
 def test_cohort_table_replacement(

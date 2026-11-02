@@ -4,9 +4,16 @@ import pathlib
 
 import pytest
 
+import cxrgaze.labels
 import cxrgaze.reflacx
 
 COLUMNS = ['id', 'split', 'eye_tracking_data_discarded', 'image', 'dicom_id', 'subject_id', 'image_size_x', 'image_size_y']
+
+LABELS = {
+    1: ['Atelectasis', 'Consolidation', 'Enlarged cardiac silhouette', 'Fibrosis', 'Mass', 'Nodule', 'Pleural effusion', 'Pleural thickening', 'Pneumothorax'],
+    2: list(cxrgaze.labels.LABELS),
+    3: list(cxrgaze.labels.LABELS)
+}
 
 READINGS = {
     1: [
@@ -22,6 +29,13 @@ READINGS = {
     ]
 }
 
+CERTAINTIES = {
+    'P100R000001': {'Fibrosis': '5', 'Mass': '2', 'Nodule': '4', 'Pleural effusion': '5'},
+    'P300R000001': {'Atelectasis': '5.0', 'Pleural abnormality': '3'},
+    'P300R000002': {'Atelectasis': '4', 'Pneumothorax': '2'},
+    'P300R000003': {'Consolidation': '5'}
+}
+
 @pytest.fixture
 def dataset(
     tmp_path: pathlib.Path
@@ -33,9 +47,9 @@ def dataset(
 
     for phase, readings in READINGS.items():
 
-        rows = [[reading, partition, discarded, f'physionet.org/files/mimic-cxr/2.0.0/files/p{patient[:2]}/p{patient}/{study}/{image}.dcm', image, patient, width, height] for reading, partition, discarded, patient, study, image, width, height in readings]
+        rows = [[reading, partition, discarded, f'physionet.org/files/mimic-cxr/2.0.0/files/p{patient[:2]}/p{patient}/{study}/{image}.dcm', image, patient, width, height, *[CERTAINTIES.get(reading, {}).get(label, '0') for label in LABELS[phase]]] for reading, partition, discarded, patient, study, image, width, height in readings]
 
-        with pathlib.Path(os.path.join(reflacx, f'metadata_phase_{phase}.csv')).open('w', encoding = 'utf-8', newline = '') as file: csv.writer(file).writerows([COLUMNS, *rows])
+        with pathlib.Path(os.path.join(reflacx, f'metadata_phase_{phase}.csv')).open('w', encoding = 'utf-8', newline = '') as file: csv.writer(file).writerows([[*COLUMNS, *LABELS[phase]], *rows])
 
         for reading in readings:
 

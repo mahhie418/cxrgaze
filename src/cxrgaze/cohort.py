@@ -6,9 +6,12 @@ import dataclasses
 import os
 import pathlib
 
+import cxrgaze.labels
 import cxrgaze.reflacx
 
 FILE = 'reflacx.csv'
+
+_FIELDS = [field.name for field in dataclasses.fields(cxrgaze.reflacx.Reading) if field.name != 'certainties']
 
 def save(
     readings: collections.abc.Iterable[cxrgaze.reflacx.Reading],
@@ -21,7 +24,7 @@ def save(
     must stay outside the repository.
 
     Args:
-        readings: Readings to write, one row each.
+        readings: Readings to write, one row each, with one column per label.
         directory: Directory of the cohort tables.
 
     Returns:
@@ -33,10 +36,18 @@ def save(
 
     with draft.open('w', encoding = 'utf-8', newline = '') as file:
 
-        writer = csv.DictWriter(file, fieldnames = [field.name for field in dataclasses.fields(cxrgaze.reflacx.Reading)], lineterminator = '\n')
+        writer = csv.DictWriter(file, fieldnames = [*_FIELDS, *cxrgaze.labels.LABELS], lineterminator = '\n')
         writer.writeheader()
-        writer.writerows(dataclasses.asdict(reading) for reading in readings)
+        writer.writerows(_row(reading) for reading in readings)
 
     draft.replace(path)
 
     return path
+
+def _row(
+    reading: cxrgaze.reflacx.Reading
+) -> dict[str, object]:
+
+    values = {name: getattr(reading, name) for name in _FIELDS}
+
+    return {**values, **{label: '' if certainty is None else certainty for label, certainty in reading.certainties.items()}}

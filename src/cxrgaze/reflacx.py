@@ -6,7 +6,10 @@ import os
 import pathlib
 import re
 
+import cxrgaze.labels
+
 PHASES = (1, 2, 3)
+MAIN = 3
 
 ROOT = ('physionet.org', 'files', 'reflacx-xray-localization', '1.0.0')
 IMAGES = ('physionet.org', 'files', 'mimic-cxr-jpg', '2.0.0', 'files')
@@ -37,6 +40,8 @@ class Reading:
         height: Image height in pixels.
         partition: MIMIC-CXR's official split of the image: train, validate or test.
         gaze: Whether the reading kept its eye-tracking data.
+        certainties: Certainty from 0 to 5 by label (see cxrgaze.labels);
+                     None for labels that the phase does not give.
     """
 
     reading: str
@@ -48,6 +53,7 @@ class Reading:
     height: int
     partition: str
     gaze: bool
+    certainties: dict[str, int | None]
 
 def read(
     dataset: pathlib.Path
@@ -79,7 +85,7 @@ def read(
             reader = csv.DictReader(file)
             rows = list(reader)
 
-        if (missing := sorted(set(_COLUMNS) - set(reader.fieldnames or []))): raise REFLACXError(f'{path.name} lacks columns: {', '.join(missing)}')
+        if (missing := sorted({*_COLUMNS, *cxrgaze.labels.columns(phase)} - set(reader.fieldnames or []))): raise REFLACXError(f'{path.name} lacks columns: {', '.join(missing)}')
 
         failures = 0
 
@@ -127,5 +133,6 @@ def _parse(
         width = int(row['image_size_x']),
         height = int(row['image_size_y']),
         partition = row['split'],
-        gaze = not _FLAGS[row['eye_tracking_data_discarded']]
+        gaze = not _FLAGS[row['eye_tracking_data_discarded']],
+        certainties = cxrgaze.labels.read(row, phase)
     )
