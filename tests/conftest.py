@@ -3,13 +3,20 @@ import gzip
 import os
 import pathlib
 
+import numpy
+import numpy.typing
+import pydicom
+import pydicom.dataset
+import pydicom.uid
 import pytest
 
 import cxrgaze.attributes
+import cxrgaze.boxes
 import cxrgaze.ellipses
 import cxrgaze.fixations
 import cxrgaze.labels
 import cxrgaze.reflacx
+import cxrgaze.vindrcxr
 
 COLUMNS = ['id', 'split', 'eye_tracking_data_discarded', 'image', 'dicom_id', 'subject_id', 'image_size_x', 'image_size_y']
 
@@ -95,6 +102,72 @@ FIXATIONS = {
     ]
 }
 
+DICOMS = [
+    ('train', 'xxx1', 'MONOCHROME2', 12, [[0, 1000, 2000], [3000, 4000, 4095]]),
+    ('train', 'xxx2', 'MONOCHROME1', 14, [[0, 100, 200], [300, 400, 500]]),
+    ('test', 'xxx3', 'MONOCHROME2', 16, [[5, 6, 7], [8, 9, 10]])
+]
+
+# pydicom declares the elements of FileMetaDataset but not those of Dataset;
+# declaring the ones set here lets type checkers and editors see them.
+class Radiograph(pydicom.Dataset):
+
+    SOPClassUID: pydicom.uid.UID
+    SOPInstanceUID: pydicom.uid.UID
+    Rows: int
+    Columns: int
+    SamplesPerPixel: int
+    PhotometricInterpretation: str
+    BitsAllocated: int
+    BitsStored: int
+    HighBit: int
+    PixelRepresentation: int
+    PixelData: bytes
+
+def radiograph(
+    pixels: numpy.typing.NDArray[numpy.uint16],
+    photometric: str,
+    bits: int
+) -> Radiograph:
+
+    meta = pydicom.dataset.FileMetaDataset()
+    meta.MediaStorageSOPClassUID = pydicom.uid.UID('1.2.840.10008.5.1.4.1.1.1.1')
+    meta.MediaStorageSOPInstanceUID = pydicom.uid.UID('1.2.3.4')
+    meta.TransferSyntaxUID = pydicom.uid.ExplicitVRLittleEndian
+
+    dicom = Radiograph()
+    dicom.file_meta = meta
+    dicom.SOPClassUID = meta.MediaStorageSOPClassUID
+    dicom.SOPInstanceUID = meta.MediaStorageSOPInstanceUID
+    dicom.Rows, dicom.Columns = pixels.shape
+    dicom.SamplesPerPixel = 1
+    dicom.PhotometricInterpretation = photometric
+    dicom.BitsAllocated = 16
+    dicom.BitsStored = bits
+    dicom.HighBit = bits - 1
+    dicom.PixelRepresentation = 0
+    dicom.PixelData = pixels.tobytes()
+
+    return dicom
+
+FINDINGS = ['Atelectasis', 'Cardiomegaly', 'Consolidation', 'Nodule/Mass', 'Pleural effusion', 'Pleural thickening', 'Pneumothorax', 'No finding']
+
+MARKS = [
+    ('train', 'xxx1', 'R1', {'Cardiomegaly', 'Pleural effusion'}),
+    ('train', 'xxx1', 'R2', {'Cardiomegaly', 'Pleural thickening'}),
+    ('train', 'xxx1', 'R3', {'No finding'}),
+    ('train', 'xxx2', 'R1', {'Atelectasis'}),
+    ('train', 'xxx2', 'R2', {'No finding'}),
+    ('train', 'xxx2', 'R3', {'No finding'}),
+    ('test', 'xxx3', '', {'Nodule/Mass', 'Pleural thickening'})
+]
+
+BOXES = [
+    ('xxx3', 'Nodule/Mass', '0', '0', '1', '1'),
+    ('xxx3', 'Pleural thickening', '1', '0', '3', '2'),
+    ('xxx3', 'Aortic enlargement', '0', '0', '3', '2')
+]
+
 @pytest.fixture
 def dataset(
     tmp_path: pathlib.Path
@@ -138,5 +211,23 @@ def dataset(
         path.parent.mkdir(parents = True, exist_ok = True)
 
         with gzip.open(path, 'wt', encoding = 'utf-8', newline = '') as file: csv.writer(file).writerows(rows)
+
+    for split, image, photometric, bits, pixels in DICOMS:
+
+        path = pathlib.Path(os.path.join(directory, *cxrgaze.vindrcxr.ROOT, split, f'{image}.dicom'))
+        path.parent.mkdir(parents = True, exist_ok = True)
+        radiograph(numpy.array(pixels, dtype = numpy.uint16), photometric, bits).save_as(path, enforce_file_format = True)
+
+    annotations = pathlib.Path(os.path.join(directory, *cxrgaze.vindrcxr.ROOT, cxrgaze.vindrcxr.ANNOTATIONS))
+    annotations.mkdir()
+
+    for split in cxrgaze.vindrcxr.SPLITS:
+
+        readers = ['rad_id'] if split == 'train' else []
+        rows = [[image, *([reader] if readers else []), *[str(int(finding in findings)) for finding in FINDINGS]] for part, image, reader, findings in MARKS if part == split]
+
+        with pathlib.Path(os.path.join(annotations, f'image_labels_{split}.csv')).open('w', encoding = 'utf-8', newline = '') as file: csv.writer(file).writerows([['image_id', *readers, *FINDINGS], *rows])
+
+    with pathlib.Path(os.path.join(annotations, cxrgaze.boxes.FILE)).open('w', encoding = 'utf-8', newline = '') as file: csv.writer(file).writerows([['image_id', 'class_name', 'x_min', 'y_min', 'x_max', 'y_max'], *BOXES, ('xxx9', 'No finding', '', '', '', '')])
 
     return directory

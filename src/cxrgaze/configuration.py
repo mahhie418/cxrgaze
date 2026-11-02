@@ -20,10 +20,13 @@ class Settings:
         cxrgaze_dataset_directory: Existing directory that holds the datasets.
         cxrgaze_cohort_directory: Existing directory for the cohort tables,
                                   which hold one row for each reading.
+        cxrgaze_cache_directory: Existing directory for files made from the
+                                 datasets, such as the VinDr-CXR JPGs.
     """
 
     cxrgaze_dataset_directory: pathlib.Path
     cxrgaze_cohort_directory: pathlib.Path
+    cxrgaze_cache_directory: pathlib.Path
 
 def load(
     environment: collections.abc.Mapping[str, str] | None = None
@@ -47,7 +50,8 @@ def load(
 
     return Settings(
         cxrgaze_dataset_directory = _parse('CXRGAZE_DATASET_DIRECTORY', environment),
-        cxrgaze_cohort_directory = _parse('CXRGAZE_COHORT_DIRECTORY', environment)
+        cxrgaze_cohort_directory = _parse('CXRGAZE_COHORT_DIRECTORY', environment),
+        cxrgaze_cache_directory = _parse('CXRGAZE_CACHE_DIRECTORY', environment)
     )
 
 def _read() -> dict[str, str]:
