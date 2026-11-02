@@ -48,7 +48,9 @@ class TestTerminalCommandCohort:
         output = capsys.readouterr()
 
         assert output.out.startswith('reflacx.csv: 5 readings (phase 1: 1, phase 2: 1, phase 3: 3)\npatients: 4, images: 5, missing JPG files: 0\n')
-        assert output.out.endswith('\n\nphase 3 positives (certainty >= 3): Atelectasis 2, Consolidation 1, Enlarged cardiac silhouette 0, Lung nodule or mass 0, Pleural abnormality 1, Pneumothorax 0\n')
+        assert '\n\nphase 3 readings (patients): train 2 (1), validation 0 (0), test 1 (1)\n\n' in output.out
+        assert 'Atelectasis positives (certainty >= 3): train 2, validation 0, test 0\n' in output.out
+        assert 'Consolidation positives (certainty >= 3): train 0, validation 0, test 1\n' in output.out
         assert output.err == ''
         assert pathlib.Path(os.path.join(directory, 'reflacx.csv')).is_file()
 

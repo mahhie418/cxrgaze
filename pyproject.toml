@@ -8,6 +8,7 @@ authors = [
 ]
 requires-python = ">=3.14"
 dependencies = [
+    "numpy>=2.5.4",
     "python-dotenv>=1.2.4",
     "rich>=15.0.0",
 ]
@@ -26,7 +27,7 @@ src = ["src", "scripts"]
 select = ["ALL"]
 ignore = [
     "CPY", "EM", "INP", "TC", "TRY",
-    "COM812", "D201", "D202", "D211", "E501", "E701", "PTH118"
+    "COM812", "D201", "D202", "D211", "E501", "E701", "ICN001", "PTH118"
 ]
 
 [tool.ruff.lint.per-file-ignores]

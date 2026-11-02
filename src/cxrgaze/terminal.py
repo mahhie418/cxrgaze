@@ -5,6 +5,7 @@ import collections
 import collections.abc
 import sys
 
+import numpy.random
 import rich.console
 import rich.progress
 
@@ -13,6 +14,7 @@ import cxrgaze.configuration
 import cxrgaze.labels
 import cxrgaze.product
 import cxrgaze.reflacx
+import cxrgaze.split
 
 def main(
     arguments: list[str] | None = None
@@ -56,22 +58,26 @@ def _cohort(
 
         settings = cxrgaze.configuration.load()
         readings = cxrgaze.reflacx.read(settings.cxrgaze_dataset_directory)
+        splits = cxrgaze.split.assign(readings, generator = numpy.random.default_rng(cxrgaze.split.SEED))
 
-    except (cxrgaze.configuration.ConfigurationError, cxrgaze.reflacx.REFLACXError) as error:
+    except (cxrgaze.configuration.ConfigurationError, cxrgaze.reflacx.REFLACXError, cxrgaze.split.SplitError) as error:
 
         print(f'ERROR: {error}', file = sys.stderr)
 
         return 1
 
-    path = cxrgaze.cohort.save(readings, settings.cxrgaze_cohort_directory)
+    path = cxrgaze.cohort.save(readings, splits, settings.cxrgaze_cohort_directory)
     phases = collections.Counter(reading.phase for reading in readings)
-    positives = {label: sum((reading.certainties[label] or 0) >= cxrgaze.labels.THRESHOLD for reading in readings if reading.phase == cxrgaze.reflacx.MAIN) for label in cxrgaze.labels.DISEASES}
+    groups = {name: [reading for reading in readings if splits.get(reading.reading) == name] for name in cxrgaze.split.SPLITS}
     absences = {reading.image for reading in _track(readings, 'Checking files') if not cxrgaze.reflacx.locate(settings.cxrgaze_dataset_directory, reading).is_file()}
 
     print(f'{path.name}: {len(readings)} readings ({', '.join(f'phase {phase}: {count}' for phase, count in sorted(phases.items()))})')
     print(f'patients: {len({reading.patient for reading in readings})}, images: {len({reading.image for reading in readings})}, missing JPG files: {len(absences)}')
     print()
-    print(f'phase {cxrgaze.reflacx.MAIN} positives (certainty >= {cxrgaze.labels.THRESHOLD}): {', '.join(f'{label} {count}' for label, count in positives.items())}')
+    print(f'phase {cxrgaze.reflacx.MAIN} readings (patients): {', '.join(f'{name} {len(members)} ({len({reading.patient for reading in members})})' for name, members in groups.items())}')
+    print()
+
+    for label in cxrgaze.labels.DISEASES: print(f'{label} positives (certainty >= {cxrgaze.labels.THRESHOLD}): {', '.join(f'{name} {sum((reading.certainties[label] or 0) >= cxrgaze.labels.THRESHOLD for reading in members)}' for name, members in groups.items())}')
 
     return 0
 

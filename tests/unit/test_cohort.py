@@ -6,14 +6,16 @@ import cxrgaze.cohort
 import cxrgaze.labels
 import cxrgaze.reflacx
 
+SPLITS = {'P300R000001': 'train', 'P300R000002': 'validation', 'P300R000003': 'test'}
+
 def test_cohort_table_writing(
     dataset: pathlib.Path,
     tmp_path: pathlib.Path
 ) -> None:
 
     readings = cxrgaze.reflacx.read(dataset)
-    path = cxrgaze.cohort.save(readings, tmp_path)
-    expected = {'reading': 'P200R000001', 'phase': '2', 'patient': '10000002', 'study': 's50000002', 'image': 'xxx2', 'width': '30', 'height': '20', 'partition': 'test', 'gaze': 'False', **dict.fromkeys(cxrgaze.labels.LABELS, '0')}
+    path = cxrgaze.cohort.save(readings, SPLITS, tmp_path)
+    expected = {'reading': 'P200R000001', 'phase': '2', 'patient': '10000002', 'study': 's50000002', 'image': 'xxx2', 'width': '30', 'height': '20', 'partition': 'test', 'gaze': 'False', 'split': '', **dict.fromkeys(cxrgaze.labels.LABELS, '0')}
 
     with path.open(encoding = 'utf-8', newline = '') as file: rows = list(csv.DictReader(file))
 
@@ -22,6 +24,7 @@ def test_cohort_table_writing(
     assert rows[1] == expected
     assert rows[0]['Lung nodule or mass'] == '4'
     assert rows[0]['Enlarged hilum'] == ''
+    assert [row['split'] for row in rows] == ['', '', 'train', 'validation', 'test']
     assert not pathlib.Path(os.path.join(tmp_path, '.reflacx.csv')).exists()
 
 def test_cohort_table_replacement(
@@ -30,9 +33,9 @@ def test_cohort_table_replacement(
 ) -> None:
 
     readings = cxrgaze.reflacx.read(dataset)
-    cxrgaze.cohort.save(readings, tmp_path)
+    cxrgaze.cohort.save(readings, SPLITS, tmp_path)
 
-    path = cxrgaze.cohort.save(readings[:1], tmp_path)
+    path = cxrgaze.cohort.save(readings[:1], SPLITS, tmp_path)
 
     with path.open(encoding = 'utf-8', newline = '') as file: rows = list(csv.DictReader(file))
 
