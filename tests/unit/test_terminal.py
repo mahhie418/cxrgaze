@@ -54,16 +54,22 @@ class TestTerminalCommandCohort:
 
         output = capsys.readouterr()
 
-        assert output.out.startswith('reflacx.csv: 5 readings (phase 1: 1, phase 2: 1, phase 3: 3)\npatients: 4, images: 5, missing JPG files: 0\n')
-        assert '\n\nimages by view: AP 3, PA 2\nimages by sex: F 3, M 1, unknown 1\nimages by age band: <40 1, 40-59 1, 60-79 1, 80+ 1, unknown 1\n\n' in output.out
-        assert '\n\nphase 3 readings (patients): train 2 (1), validation 0 (0), test 1 (1)\n\n' in output.out
-        assert 'Atelectasis positives (certainty >= 3): train 2, validation 0, test 0\n' in output.out
+        assert output.out.startswith('reflacx.csv: 7 readings (phase 1: 1, phase 2: 1, phase 3: 5)\npatients: 6, images: 7, missing JPG files: 0\n')
+        assert '\n\nimages by view: AP 4, PA 3\nimages by sex: F 3, M 1, unknown 3\nimages by age band: <40 1, 40-59 1, 60-79 1, 80+ 1, unknown 3\n\n' in output.out
+        assert '\n\nphase 3 readings (patients): train 4 (3), validation 0 (0), test 1 (1)\n\n' in output.out
+        assert 'Atelectasis positives (certainty >= 3): train 3, validation 0, test 0\n' in output.out
         assert 'Consolidation positives (certainty >= 3): train 0, validation 0, test 1\n' in output.out
-        assert '\n\nellipses: 9 in 5 readings, masks: 6 (primary positives, certainty >= 3), empty: 0\nfixations: 8 in 4 readings, heatmaps: 4, empty: 0\n\n' in output.out
+        assert '\n\nellipses: 10 in 7 readings, masks: 7 (primary positives, certainty >= 3), empty: 0\nfixations: 10 in 6 readings, heatmaps: 6, empty: 0\n\n' in output.out
         assert '\n\nvindr-cxr.csv: 3 images (train: 2, test: 1)\n\n' in output.out
         assert 'Enlarged cardiac silhouette positives (2 or more of 3 readers in train): train 1, test 0\n' in output.out
         assert 'Pleural abnormality positives (2 or more of 3 readers in train): train 1, test 1\n' in output.out
-        assert output.out.endswith('\n\nboxes: 3 in 1 test images, masks: 2 (test positives), empty: 0\n')
+        assert '\n\nboxes: 3 in 1 test images, masks: 2 (test positives), empty: 0\n\n' in output.out
+        assert '\n\nAtelectasis lesion prior: 3 train readings, centre (103.0, 80.6)\nConsolidation lesion prior: 0 train readings\n' in output.out
+        assert '\n\nAtelectasis lesion prior (VinDr-CXR boxes): 0 train images\n' in output.out
+        assert 'Enlarged cardiac silhouette lesion prior (VinDr-CXR boxes): 1 train images, centre (112.0, 74.5)\n' in output.out
+        assert 'Pleural abnormality gaze prior: 1 train readings, centre (102.8, 121.7)\n' in output.out
+        assert '\nglobal gaze prior: 4 train readings, centre (109.7, 114.4)\n\n' in output.out
+        assert output.out.endswith('\n\nshuffled donors (seed 0): 4 train readings, same patient: 0\nmatched donors (seed 0): 4 train readings in 3 patterns, exact: 2, same patient: 0\n')
         assert output.err == ''
         assert pathlib.Path(os.path.join(directory, 'reflacx.csv')).is_file()
         assert pathlib.Path(os.path.join(directory, 'vindr-cxr.csv')).is_file()

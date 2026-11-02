@@ -36,7 +36,9 @@ READINGS = {
     3: [
         ('P300R000001', 'train', 'False', '10000003', 's50000003', 'xxx3', '20', '30'),
         ('P300R000002', 'validate', 'False', '10000003', 's50000004', 'xxx4', '20', '30'),
-        ('P300R000003', 'test', 'False', '11000004', 's50000005', 'xxx5', '20', '30')
+        ('P300R000003', 'test', 'False', '11000004', 's50000005', 'xxx5', '20', '30'),
+        ('P300R000004', 'train', 'False', '10000005', 's50000006', 'xxx6', '20', '30'),
+        ('P300R000005', 'train', 'False', '10000006', 's50000007', 'xxx7', '20', '30')
     ]
 }
 
@@ -44,7 +46,8 @@ CERTAINTIES = {
     'P100R000001': {'Fibrosis': '5', 'Mass': '2', 'Nodule': '4', 'Pleural effusion': '5'},
     'P300R000001': {'Atelectasis': '5.0', 'Pleural abnormality': '3'},
     'P300R000002': {'Atelectasis': '4', 'Pneumothorax': '2'},
-    'P300R000003': {'Consolidation': '5'}
+    'P300R000003': {'Consolidation': '5'},
+    'P300R000004': {'Atelectasis': '3'}
 }
 
 ELLIPSES = {
@@ -64,6 +67,9 @@ ELLIPSES = {
     ],
     'P300R000003': [
         ('5', '5', '15', '25', '5', 'Consolidation')
+    ],
+    'P300R000004': [
+        ('4', '6', '12', '14', '3', 'Atelectasis')
     ]
 }
 
@@ -73,6 +79,8 @@ IMAGES = [
     ('xxx3', '10000003', '50000003', 'AP', '21600101'),
     ('xxx4', '10000003', '50000004', 'PA', '21700101'),
     ('xxx5', '11000004', '50000005', 'AP', '21800101'),
+    ('xxx6', '10000005', '50000006', 'PA', '21800101'),
+    ('xxx7', '10000006', '50000007', 'AP', '21800101'),
     ('xxx9', '19999999', '59999999', 'LATERAL', '21800101')
 ]
 
@@ -99,6 +107,12 @@ FIXATIONS = {
         ('0', '0.3', '10', '15', '3', '3', '0', '0', '20', '30'),
         ('0.3', '0.5', '2', '28', '3', '3', '0', '0', '20', '30'),
         ('0.5', '0.6', '18', '2', '3', '3', '0', '0', '20', '30')
+    ],
+    'P300R000004': [
+        ('0', '0.5', '6', '10', '3', '3', '0', '0', '20', '30')
+    ],
+    'P300R000005': [
+        ('0', '0.5', '14', '20', '3', '3', '0', '0', '20', '30')
     ]
 }
 
@@ -168,6 +182,17 @@ BOXES = [
     ('xxx3', 'Aortic enlargement', '0', '0', '3', '2')
 ]
 
+DRAWINGS = [
+    ('xxx1', 'R1', 'Cardiomegaly', '0', '0', '2', '2'),
+    ('xxx1', 'R1', 'Pleural effusion', '0', '1', '1', '2'),
+    ('xxx1', 'R2', 'Cardiomegaly', '1', '0', '3', '2'),
+    ('xxx1', 'R2', 'Pleural thickening', '2', '0', '3', '1'),
+    ('xxx1', 'R3', 'No finding', '', '', '', ''),
+    ('xxx2', 'R1', 'Atelectasis', '0', '0', '1', '1'),
+    ('xxx2', 'R2', 'No finding', '', '', '', ''),
+    ('xxx2', 'R3', 'No finding', '', '', '', '')
+]
+
 @pytest.fixture
 def dataset(
     tmp_path: pathlib.Path
@@ -228,6 +253,8 @@ def dataset(
 
         with pathlib.Path(os.path.join(annotations, f'image_labels_{split}.csv')).open('w', encoding = 'utf-8', newline = '') as file: csv.writer(file).writerows([['image_id', *readers, *FINDINGS], *rows])
 
-    with pathlib.Path(os.path.join(annotations, cxrgaze.boxes.FILE)).open('w', encoding = 'utf-8', newline = '') as file: csv.writer(file).writerows([['image_id', 'class_name', 'x_min', 'y_min', 'x_max', 'y_max'], *BOXES, ('xxx9', 'No finding', '', '', '', '')])
+    with pathlib.Path(os.path.join(annotations, cxrgaze.boxes.FILES['train'])).open('w', encoding = 'utf-8', newline = '') as file: csv.writer(file).writerows([['image_id', 'rad_id', 'class_name', 'x_min', 'y_min', 'x_max', 'y_max'], *DRAWINGS])
+
+    with pathlib.Path(os.path.join(annotations, cxrgaze.boxes.FILES['test'])).open('w', encoding = 'utf-8', newline = '') as file: csv.writer(file).writerows([['image_id', 'class_name', 'x_min', 'y_min', 'x_max', 'y_max'], *BOXES, ('xxx9', 'No finding', '', '', '', '')])
 
     return directory

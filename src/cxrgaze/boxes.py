@@ -1,4 +1,4 @@
-"""Boxes of the VinDr-CXR test consensus and the masks drawn from them."""
+"""Boxes of the VinDr-CXR readers and test consensus, and the masks drawn from them."""
 
 import collections.abc
 import csv
@@ -12,18 +12,19 @@ import numpy.typing
 import cxrgaze.geometry
 import cxrgaze.vindrcxr
 
-FILE = 'annotations_test.csv'
+FILES = {'train': 'annotations_train.csv', 'test': 'annotations_test.csv'}
 
 # Label of the rows that carry no box.
 NORMAL = 'No finding'
 
 _BOUNDS = ('x_min', 'y_min', 'x_max', 'y_max')
 _COLUMNS = ('image_id', 'class_name', *_BOUNDS)
+_READER = 'rad_id'
 
 @dataclasses.dataclass(frozen = True, kw_only = True, slots = True)
 class Box:
 
-    """One box that the consensus drew on a VinDr-CXR test image.
+    """One box that a reader drew on a VinDr-CXR training image, or the consensus on a test image.
 
     Attributes:
         xmin: Left edge in image pixels.
@@ -32,6 +33,8 @@ class Box:
         ymax: Bottom edge in image pixels.
         labels: Primary diseases that the box's VinDr-CXR label belongs to
                 (see cxrgaze.vindrcxr.SOURCES); empty for the other labels.
+        reader: Identifier of the reader (rad_id) on a training image; empty
+                for the consensus on a test image.
     """
 
     xmin: float
@@ -39,15 +42,19 @@ class Box:
     xmax: float
     ymax: float
     labels: frozenset[str]
+    reader: str
 
 def read(
-    dataset: pathlib.Path
+    dataset: pathlib.Path,
+    split: str
 ) -> dict[str, list[Box]]:
 
-    """Reads the boxes of the test images.
+    """Reads the boxes of the images of one split.
 
     Args:
         dataset: Directory that holds the physionet.org download tree.
+        split: VinDr-CXR split: train, where each of three readers drew their
+               own boxes, or test, where the consensus did.
 
     Returns:
         The boxes by image identifier, in the order of the file; images with
@@ -58,16 +65,17 @@ def read(
                        that cannot be read. Messages give counts, never values.
     """
 
-    path = pathlib.Path(os.path.join(dataset, *cxrgaze.vindrcxr.ROOT, cxrgaze.vindrcxr.ANNOTATIONS, FILE))
+    name = FILES[split]
+    path = pathlib.Path(os.path.join(dataset, *cxrgaze.vindrcxr.ROOT, cxrgaze.vindrcxr.ANNOTATIONS, name))
 
-    if not path.is_file(): raise cxrgaze.vindrcxr.VinDrCXRError(f'{FILE} is missing')
+    if not path.is_file(): raise cxrgaze.vindrcxr.VinDrCXRError(f'{name} is missing')
 
     with path.open(encoding = 'utf-8', newline = '') as file:
 
         reader = csv.DictReader(file)
         rows = list(reader)
 
-    if (missing := sorted(set(_COLUMNS) - set(reader.fieldnames or []))): raise cxrgaze.vindrcxr.VinDrCXRError(f'{FILE} lacks columns: {', '.join(missing)}')
+    if (missing := sorted({*_COLUMNS, *([_READER] if split == 'train' else [])} - set(reader.fieldnames or []))): raise cxrgaze.vindrcxr.VinDrCXRError(f'{name} lacks columns: {', '.join(missing)}')
 
     boxes = {}
     failures = 0
@@ -79,7 +87,7 @@ def read(
         try: boxes.setdefault(row['image_id'], []).append(_parse(row))
         except ValueError: failures += 1
 
-    if failures: raise cxrgaze.vindrcxr.VinDrCXRError(f'{FILE} has rows that cannot be read: {failures}')
+    if failures: raise cxrgaze.vindrcxr.VinDrCXRError(f'{name} has rows that cannot be read: {failures}')
 
     return boxes
 
@@ -130,4 +138,4 @@ def _parse(
 
     if not (xmin <= xmax and ymin <= ymax): raise ValueError
 
-    return Box(xmin = xmin, ymin = ymin, xmax = xmax, ymax = ymax, labels = frozenset(disease for disease, sources in cxrgaze.vindrcxr.SOURCES.items() if row['class_name'] in sources))
+    return Box(xmin = xmin, ymin = ymin, xmax = xmax, ymax = ymax, labels = frozenset(disease for disease, sources in cxrgaze.vindrcxr.SOURCES.items() if row['class_name'] in sources), reader = row.get(_READER, ''))

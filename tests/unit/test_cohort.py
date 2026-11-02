@@ -25,8 +25,8 @@ def test_cohort_table_writing(
     assert rows[1] == expected
     assert rows[0]['Lung nodule or mass'] == '4'
     assert rows[0]['Enlarged hilum'] == ''
-    assert [row['split'] for row in rows] == ['', '', 'train', 'validation', 'test']
-    assert [(row['sex'], row['age']) for row in rows[3:]] == [('F', '89'), ('', '')]
+    assert [row['split'] for row in rows] == ['', '', 'train', 'validation', 'test', '', '']
+    assert [(row['sex'], row['age']) for row in rows[3:]] == [('F', '89'), ('', ''), ('', ''), ('', '')]
     assert not pathlib.Path(os.path.join(tmp_path, '.reflacx.csv')).exists()
 
 def test_cohort_table_replacement(

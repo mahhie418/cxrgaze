@@ -24,34 +24,44 @@ def box(
     label: str = 'Atelectasis'
 ) -> cxrgaze.boxes.Box:
 
-    return cxrgaze.boxes.Box(xmin = xmin, ymin = ymin, xmax = xmax, ymax = ymax, labels = frozenset({label}))
+    return cxrgaze.boxes.Box(xmin = xmin, ymin = ymin, xmax = xmax, ymax = ymax, labels = frozenset({label}), reader = '')
 
 def test_boxes_file_reading(
     dataset: pathlib.Path
 ) -> None:
 
-    boxes = cxrgaze.boxes.read(dataset)
+    boxes = cxrgaze.boxes.read(dataset, 'test')
 
     assert list(boxes) == ['xxx3']
-    assert boxes['xxx3'][0] == cxrgaze.boxes.Box(xmin = 0.0, ymin = 0.0, xmax = 1.0, ymax = 1.0, labels = frozenset({'Lung nodule or mass'}))
+    assert boxes['xxx3'][0] == cxrgaze.boxes.Box(xmin = 0.0, ymin = 0.0, xmax = 1.0, ymax = 1.0, labels = frozenset({'Lung nodule or mass'}), reader = '')
     assert [item.labels for item in boxes['xxx3'][1:]] == [{'Pleural abnormality'}, set()]
+
+def test_boxes_reader_identifiers(
+    dataset: pathlib.Path
+) -> None:
+
+    boxes = cxrgaze.boxes.read(dataset, 'train')
+
+    assert list(boxes) == ['xxx1', 'xxx2']
+    assert [item.reader for item in boxes['xxx1']] == ['R1', 'R1', 'R2', 'R2']
+    assert boxes['xxx1'][1].labels == {'Pleural abnormality'}
 
 def test_boxes_file_missing(
     dataset: pathlib.Path
 ) -> None:
 
-    pathlib.Path(os.path.join(dataset, *cxrgaze.vindrcxr.ROOT, cxrgaze.vindrcxr.ANNOTATIONS, cxrgaze.boxes.FILE)).unlink()
+    pathlib.Path(os.path.join(dataset, *cxrgaze.vindrcxr.ROOT, cxrgaze.vindrcxr.ANNOTATIONS, cxrgaze.boxes.FILES['test'])).unlink()
 
-    with pytest.raises(cxrgaze.vindrcxr.VinDrCXRError, match = r'annotations_test\.csv is missing'): cxrgaze.boxes.read(dataset)
+    with pytest.raises(cxrgaze.vindrcxr.VinDrCXRError, match = r'annotations_test\.csv is missing'): cxrgaze.boxes.read(dataset, 'test')
 
 def test_boxes_cell_invalid(
     dataset: pathlib.Path
 ) -> None:
 
-    path = pathlib.Path(os.path.join(dataset, *cxrgaze.vindrcxr.ROOT, cxrgaze.vindrcxr.ANNOTATIONS, cxrgaze.boxes.FILE))
+    path = pathlib.Path(os.path.join(dataset, *cxrgaze.vindrcxr.ROOT, cxrgaze.vindrcxr.ANNOTATIONS, cxrgaze.boxes.FILES['test']))
     path.write_text(path.read_text(encoding = 'utf-8').replace('xxx3,Nodule/Mass,0,0,1,1', 'xxx3,Nodule/Mass,1,0,0,1'), encoding = 'utf-8')
 
-    with pytest.raises(cxrgaze.vindrcxr.VinDrCXRError, match = r'annotations_test\.csv has rows that cannot be read: 1'): cxrgaze.boxes.read(dataset)
+    with pytest.raises(cxrgaze.vindrcxr.VinDrCXRError, match = r'annotations_test\.csv has rows that cannot be read: 1'): cxrgaze.boxes.read(dataset, 'test')
 
 def test_boxes_mask_drawing() -> None:
 

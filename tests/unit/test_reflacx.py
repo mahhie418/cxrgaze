@@ -44,9 +44,9 @@ def test_reflacx_metadata_reading(
     certainties: dict[str, int | None] = dict.fromkeys(cxrgaze.labels.LABELS, 0)
     expected = cxrgaze.reflacx.Reading(reading = 'P200R000001', phase = 2, patient = '10000002', study = 's50000002', image = 'xxx2', width = 30, height = 20, partition = 'test', gaze = False, certainties = certainties)
 
-    assert [reading.phase for reading in readings] == [1, 2, 3, 3, 3]
-    assert [reading.partition for reading in readings] == ['train', 'test', 'train', 'validate', 'test']
-    assert [reading.gaze for reading in readings] == [True, False, True, True, True]
+    assert [reading.phase for reading in readings] == [1, 2, 3, 3, 3, 3, 3]
+    assert [reading.partition for reading in readings] == ['train', 'test', 'train', 'validate', 'test', 'train', 'train']
+    assert [reading.gaze for reading in readings] == [True, False, True, True, True, True, True]
     assert readings[1] == expected
     assert readings[2].certainties['Atelectasis'] == 5
     assert readings[0].certainties['Lung nodule or mass'] == 4
