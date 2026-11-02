@@ -168,6 +168,17 @@ BOXES = [
     ('xxx3', 'Aortic enlargement', '0', '0', '3', '2')
 ]
 
+DRAWINGS = [
+    ('xxx1', 'R1', 'Cardiomegaly', '0', '0', '2', '2'),
+    ('xxx1', 'R1', 'Pleural effusion', '0', '1', '1', '2'),
+    ('xxx1', 'R2', 'Cardiomegaly', '1', '0', '3', '2'),
+    ('xxx1', 'R2', 'Pleural thickening', '2', '0', '3', '1'),
+    ('xxx1', 'R3', 'No finding', '', '', '', ''),
+    ('xxx2', 'R1', 'Atelectasis', '0', '0', '1', '1'),
+    ('xxx2', 'R2', 'No finding', '', '', '', ''),
+    ('xxx2', 'R3', 'No finding', '', '', '', '')
+]
+
 @pytest.fixture
 def dataset(
     tmp_path: pathlib.Path
@@ -228,6 +239,8 @@ def dataset(
 
         with pathlib.Path(os.path.join(annotations, f'image_labels_{split}.csv')).open('w', encoding = 'utf-8', newline = '') as file: csv.writer(file).writerows([['image_id', *readers, *FINDINGS], *rows])
 
-    with pathlib.Path(os.path.join(annotations, cxrgaze.boxes.FILE)).open('w', encoding = 'utf-8', newline = '') as file: csv.writer(file).writerows([['image_id', 'class_name', 'x_min', 'y_min', 'x_max', 'y_max'], *BOXES, ('xxx9', 'No finding', '', '', '', '')])
+    with pathlib.Path(os.path.join(annotations, cxrgaze.boxes.FILES['train'])).open('w', encoding = 'utf-8', newline = '') as file: csv.writer(file).writerows([['image_id', 'rad_id', 'class_name', 'x_min', 'y_min', 'x_max', 'y_max'], *DRAWINGS])
+
+    with pathlib.Path(os.path.join(annotations, cxrgaze.boxes.FILES['test'])).open('w', encoding = 'utf-8', newline = '') as file: csv.writer(file).writerows([['image_id', 'class_name', 'x_min', 'y_min', 'x_max', 'y_max'], *BOXES, ('xxx9', 'No finding', '', '', '', '')])
 
     return directory

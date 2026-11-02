@@ -8,7 +8,9 @@ import os
 import pathlib
 import sys
 
+import numpy
 import numpy.random
+import numpy.typing
 import pydicom.errors
 import rich.console
 import rich.progress
@@ -20,6 +22,7 @@ import cxrgaze.configuration
 import cxrgaze.ellipses
 import cxrgaze.fixations
 import cxrgaze.labels
+import cxrgaze.priors
 import cxrgaze.product
 import cxrgaze.reflacx
 import cxrgaze.split
@@ -64,6 +67,16 @@ def _build() -> argparse.ArgumentParser:
 
     return parser
 
+def _centre(
+    prior: numpy.typing.NDArray[numpy.float64]
+) -> str:
+
+    if not prior.any(): return ''
+
+    rows, columns = numpy.indices(prior.shape) + 0.5
+
+    return f', centre ({(prior * columns).sum():.1f}, {(prior * rows).sum():.1f})'
+
 def _cohort(
     _: argparse.Namespace
 ) -> int:
@@ -78,7 +91,8 @@ def _cohort(
         attributes = cxrgaze.attributes.read(settings.cxrgaze_dataset_directory, readings)
         conversions = cxrgaze.vindrcxr.read(pathlib.Path(os.path.join(settings.cxrgaze_cache_directory, cxrgaze.vindrcxr.FOLDER)))
         radiographs = cxrgaze.vindrcxr.describe(settings.cxrgaze_dataset_directory, conversions)
-        boxes = cxrgaze.boxes.read(settings.cxrgaze_dataset_directory)
+        boxes = cxrgaze.boxes.read(settings.cxrgaze_dataset_directory, 'test')
+        annotations = cxrgaze.boxes.read(settings.cxrgaze_dataset_directory, 'train')
 
     except (cxrgaze.configuration.ConfigurationError, cxrgaze.reflacx.REFLACXError, cxrgaze.split.SplitError, cxrgaze.attributes.MIMICError, cxrgaze.vindrcxr.VinDrCXRError) as error:
 
@@ -122,6 +136,8 @@ def _cohort(
 
     print()
     print(f'boxes: {sum(map(len, boxes.values()))} in {len(boxes)} test images, masks: {len(outlines)} (test positives), empty: {sum(outlines)}')
+
+    _priors(groups['train'], ellipses, fixations, radiographs, annotations)
 
     return 0
 
@@ -182,6 +198,33 @@ def _convert(
     print(f'ERROR: conversions failed: {', '.join(f'{name} {count}' for name, count in sorted(failures.items()))}', file = sys.stderr)
 
     return 1
+
+def _priors(
+    readings: list[cxrgaze.reflacx.Reading],
+    ellipses: dict[str, list[cxrgaze.ellipses.Ellipse]],
+    fixations: dict[str, list[cxrgaze.fixations.Fixation]],
+    radiographs: list[cxrgaze.vindrcxr.Image],
+    annotations: dict[str, list[cxrgaze.boxes.Box]]
+) -> None:
+
+    lesions = cxrgaze.priors.lesion(readings, ellipses)
+    images = [radiograph for radiograph in radiographs if radiograph.split == 'train']
+    boxes = cxrgaze.priors.box(images, annotations)
+    overall, specific = cxrgaze.priors.gaze(_track([reading for reading in readings if reading.gaze], 'Drawing gaze priors'), fixations)
+
+    print()
+
+    for label in cxrgaze.labels.DISEASES: print(f'{label} lesion prior: {sum((reading.certainties[label] or 0) >= cxrgaze.labels.THRESHOLD for reading in readings)} train readings{_centre(lesions[label])}')
+
+    print()
+
+    for label in cxrgaze.labels.DISEASES: print(f'{label} lesion prior (VinDr-CXR boxes): {sum(image.labels[label] for image in images)} train images{_centre(boxes[label])}')
+
+    print()
+
+    for label in cxrgaze.labels.DISEASES: print(f'{label} gaze prior: {sum((reading.certainties[label] or 0) >= cxrgaze.labels.THRESHOLD for reading in readings if reading.gaze)} train readings{_centre(specific[label])}')
+
+    print(f'global gaze prior: {sum(reading.gaze for reading in readings)} train readings{_centre(overall)}')
 
 def _track[Item](
     items: collections.abc.Iterable[Item],
