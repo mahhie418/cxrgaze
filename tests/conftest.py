@@ -11,6 +11,7 @@ import pydicom.uid
 import pytest
 
 import cxrgaze.attributes
+import cxrgaze.boxes
 import cxrgaze.ellipses
 import cxrgaze.fixations
 import cxrgaze.labels
@@ -161,6 +162,12 @@ MARKS = [
     ('test', 'xxx3', '', {'Nodule/Mass', 'Pleural thickening'})
 ]
 
+BOXES = [
+    ('xxx3', 'Nodule/Mass', '0', '0', '1', '1'),
+    ('xxx3', 'Pleural thickening', '1', '0', '3', '2'),
+    ('xxx3', 'Aortic enlargement', '0', '0', '3', '2')
+]
+
 @pytest.fixture
 def dataset(
     tmp_path: pathlib.Path
@@ -220,5 +227,7 @@ def dataset(
         rows = [[image, *([reader] if readers else []), *[str(int(finding in findings)) for finding in FINDINGS]] for part, image, reader, findings in MARKS if part == split]
 
         with pathlib.Path(os.path.join(annotations, f'image_labels_{split}.csv')).open('w', encoding = 'utf-8', newline = '') as file: csv.writer(file).writerows([['image_id', *readers, *FINDINGS], *rows])
+
+    with pathlib.Path(os.path.join(annotations, cxrgaze.boxes.FILE)).open('w', encoding = 'utf-8', newline = '') as file: csv.writer(file).writerows([['image_id', 'class_name', 'x_min', 'y_min', 'x_max', 'y_max'], *BOXES, ('xxx9', 'No finding', '', '', '', '')])
 
     return directory

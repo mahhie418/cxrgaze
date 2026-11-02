@@ -14,6 +14,7 @@ import rich.console
 import rich.progress
 
 import cxrgaze.attributes
+import cxrgaze.boxes
 import cxrgaze.cohort
 import cxrgaze.configuration
 import cxrgaze.ellipses
@@ -77,6 +78,7 @@ def _cohort(
         attributes = cxrgaze.attributes.read(settings.cxrgaze_dataset_directory, readings)
         conversions = cxrgaze.vindrcxr.read(pathlib.Path(os.path.join(settings.cxrgaze_cache_directory, cxrgaze.vindrcxr.FOLDER)))
         radiographs = cxrgaze.vindrcxr.describe(settings.cxrgaze_dataset_directory, conversions)
+        boxes = cxrgaze.boxes.read(settings.cxrgaze_dataset_directory)
 
     except (cxrgaze.configuration.ConfigurationError, cxrgaze.reflacx.REFLACXError, cxrgaze.split.SplitError, cxrgaze.attributes.MIMICError, cxrgaze.vindrcxr.VinDrCXRError) as error:
 
@@ -95,6 +97,7 @@ def _cohort(
     views = collections.Counter(image.view or 'unknown' for image in images)
     sexes = collections.Counter(image.sex or 'unknown' for image in images)
     bands = collections.Counter('unknown' if image.age is None else cxrgaze.attributes.band(image.age) for image in images)
+    outlines = [not cxrgaze.boxes.draw(boxes.get(radiograph.image, []), label, radiograph).any() for radiograph in _track(radiographs, 'Drawing box masks') if radiograph.split == 'test' for label in cxrgaze.labels.DISEASES if radiograph.labels[label]]
 
     print(f'{path.name}: {len(readings)} readings ({', '.join(f'phase {phase}: {count}' for phase, count in sorted(phases.items()))})')
     print(f'patients: {len({reading.patient for reading in readings})}, images: {len({reading.image for reading in readings})}, missing JPG files: {len(absences)}')
@@ -116,6 +119,9 @@ def _cohort(
     print()
 
     for label in cxrgaze.labels.DISEASES: print(f'{label} positives ({cxrgaze.vindrcxr.QUORUM} or more of 3 readers in train): {', '.join(f'{split} {sum(radiograph.labels[label] for radiograph in radiographs if radiograph.split == split)}' for split in cxrgaze.vindrcxr.SPLITS)}')
+
+    print()
+    print(f'boxes: {sum(map(len, boxes.values()))} in {len(boxes)} test images, masks: {len(outlines)} (test positives), empty: {sum(outlines)}')
 
     return 0
 

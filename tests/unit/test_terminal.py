@@ -63,7 +63,7 @@ class TestTerminalCommandCohort:
         assert '\n\nvindr-cxr.csv: 3 images (train: 2, test: 1)\n\n' in output.out
         assert 'Enlarged cardiac silhouette positives (2 or more of 3 readers in train): train 1, test 0\n' in output.out
         assert 'Pleural abnormality positives (2 or more of 3 readers in train): train 1, test 1\n' in output.out
-        assert output.out.endswith('Pneumothorax positives (2 or more of 3 readers in train): train 0, test 0\n')
+        assert output.out.endswith('\n\nboxes: 3 in 1 test images, masks: 2 (test positives), empty: 0\n')
         assert output.err == ''
         assert pathlib.Path(os.path.join(directory, 'reflacx.csv')).is_file()
         assert pathlib.Path(os.path.join(directory, 'vindr-cxr.csv')).is_file()
