@@ -1,3 +1,6 @@
+import os
+import pathlib
+
 import pytest
 
 import cxrgaze.product
@@ -22,3 +25,65 @@ def test_terminal_command_missing(
 
     assert exception.value.code == 2
     assert 'required: <command>' in capsys.readouterr().err
+
+class TestTerminalCommandCohort:
+
+    def test_table(
+        self,
+        dataset: pathlib.Path,
+        tmp_path: pathlib.Path,
+        monkeypatch: pytest.MonkeyPatch,
+        capsys: pytest.CaptureFixture[str]
+    ) -> None:
+
+        directory = pathlib.Path(os.path.join(tmp_path, 'yyy'))
+        directory.mkdir()
+
+        monkeypatch.chdir(tmp_path)
+        monkeypatch.setenv('CXRGAZE_DATASET_DIRECTORY', str(dataset))
+        monkeypatch.setenv('CXRGAZE_COHORT_DIRECTORY', str(directory))
+
+        assert cxrgaze.terminal.main(['cohort']) == 0
+
+        output = capsys.readouterr()
+
+        assert output.out == 'reflacx.csv: 5 readings (phase 1: 1, phase 2: 1, phase 3: 3)\npatients: 4, images: 5, missing JPG files: 0\n'
+        assert output.err == ''
+        assert pathlib.Path(os.path.join(directory, 'reflacx.csv')).is_file()
+
+    def test_missing(
+        self,
+        tmp_path: pathlib.Path,
+        monkeypatch: pytest.MonkeyPatch,
+        capsys: pytest.CaptureFixture[str]
+    ) -> None:
+
+        monkeypatch.chdir(tmp_path)
+        monkeypatch.delenv('CXRGAZE_DATASET_DIRECTORY', raising = False)
+        monkeypatch.delenv('CXRGAZE_COHORT_DIRECTORY', raising = False)
+
+        assert cxrgaze.terminal.main(['cohort']) == 1
+
+        output = capsys.readouterr()
+
+        assert output.out == ''
+        assert 'CXRGAZE_DATASET_DIRECTORY is required' in output.err
+
+    def test_failure(
+        self,
+        tmp_path: pathlib.Path,
+        monkeypatch: pytest.MonkeyPatch,
+        capsys: pytest.CaptureFixture[str]
+    ) -> None:
+
+        monkeypatch.chdir(tmp_path)
+        monkeypatch.setenv('CXRGAZE_DATASET_DIRECTORY', str(tmp_path))
+        monkeypatch.setenv('CXRGAZE_COHORT_DIRECTORY', str(tmp_path))
+
+        assert cxrgaze.terminal.main(['cohort']) == 1
+
+        output = capsys.readouterr()
+
+        assert output.out == ''
+        assert 'metadata_phase_1.csv is missing' in output.err
+        assert not pathlib.Path(os.path.join(tmp_path, 'reflacx.csv')).exists()
