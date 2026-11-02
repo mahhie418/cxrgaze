@@ -10,6 +10,9 @@ requires-python = ">=3.14"
 dependencies = [
     "numpy>=2.5.4",
     "opencv-python-headless>=5.0.0.93",
+    "pydicom>=3.0.2",
+    "pylibjpeg>=2.1.0",
+    "pylibjpeg-openjpeg>=2.6.0",
     "python-dotenv>=1.2.4",
     "rich>=15.0.0",
 ]

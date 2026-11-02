@@ -5,6 +5,7 @@ import pytest
 
 import cxrgaze.product
 import cxrgaze.terminal
+import cxrgaze.vindrcxr
 
 def test_terminal_version_option(
     capsys: pytest.CaptureFixture[str]
@@ -42,6 +43,7 @@ class TestTerminalCommandCohort:
         monkeypatch.chdir(tmp_path)
         monkeypatch.setenv('CXRGAZE_DATASET_DIRECTORY', str(dataset))
         monkeypatch.setenv('CXRGAZE_COHORT_DIRECTORY', str(directory))
+        monkeypatch.setenv('CXRGAZE_CACHE_DIRECTORY', str(directory))
 
         assert cxrgaze.terminal.main(['cohort']) == 0
 
@@ -66,6 +68,7 @@ class TestTerminalCommandCohort:
         monkeypatch.chdir(tmp_path)
         monkeypatch.delenv('CXRGAZE_DATASET_DIRECTORY', raising = False)
         monkeypatch.delenv('CXRGAZE_COHORT_DIRECTORY', raising = False)
+        monkeypatch.delenv('CXRGAZE_CACHE_DIRECTORY', raising = False)
 
         assert cxrgaze.terminal.main(['cohort']) == 1
 
@@ -84,6 +87,7 @@ class TestTerminalCommandCohort:
         monkeypatch.chdir(tmp_path)
         monkeypatch.setenv('CXRGAZE_DATASET_DIRECTORY', str(tmp_path))
         monkeypatch.setenv('CXRGAZE_COHORT_DIRECTORY', str(tmp_path))
+        monkeypatch.setenv('CXRGAZE_CACHE_DIRECTORY', str(tmp_path))
 
         assert cxrgaze.terminal.main(['cohort']) == 1
 
@@ -92,3 +96,54 @@ class TestTerminalCommandCohort:
         assert output.out == ''
         assert 'metadata_phase_1.csv is missing' in output.err
         assert not pathlib.Path(os.path.join(tmp_path, 'reflacx.csv')).exists()
+
+class TestTerminalCommandConvert:
+
+    def test_images(
+        self,
+        dataset: pathlib.Path,
+        tmp_path: pathlib.Path,
+        monkeypatch: pytest.MonkeyPatch,
+        capsys: pytest.CaptureFixture[str]
+    ) -> None:
+
+        directory = pathlib.Path(os.path.join(tmp_path, 'yyy'))
+        directory.mkdir()
+
+        monkeypatch.chdir(tmp_path)
+        monkeypatch.setenv('CXRGAZE_DATASET_DIRECTORY', str(dataset))
+        monkeypatch.setenv('CXRGAZE_COHORT_DIRECTORY', str(directory))
+        monkeypatch.setenv('CXRGAZE_CACHE_DIRECTORY', str(directory))
+
+        assert cxrgaze.terminal.main(['convert']) == 0
+
+        output = capsys.readouterr()
+
+        assert output.out == 'conversions.csv: 3 images (train: 2, test: 1), converted now: 3\n\nphotometric interpretation: MONOCHROME1 1, MONOCHROME2 2\nbits stored: 12 1, 14 1, 16 1\n'
+        assert output.err == ''
+        assert pathlib.Path(os.path.join(directory, 'vindr-cxr', 'test', 'xxx3.jpg')).is_file()
+
+        assert cxrgaze.terminal.main(['convert']) == 0
+        assert capsys.readouterr().out.startswith('conversions.csv: 3 images (train: 2, test: 1), converted now: 0\n')
+
+    def test_failure(
+        self,
+        dataset: pathlib.Path,
+        tmp_path: pathlib.Path,
+        monkeypatch: pytest.MonkeyPatch,
+        capsys: pytest.CaptureFixture[str]
+    ) -> None:
+
+        pathlib.Path(os.path.join(dataset, *cxrgaze.vindrcxr.ROOT, 'train', 'xxx1.dicom')).write_bytes(b'xxx')
+
+        monkeypatch.chdir(tmp_path)
+        monkeypatch.setenv('CXRGAZE_DATASET_DIRECTORY', str(dataset))
+        monkeypatch.setenv('CXRGAZE_COHORT_DIRECTORY', str(tmp_path))
+        monkeypatch.setenv('CXRGAZE_CACHE_DIRECTORY', str(tmp_path))
+
+        assert cxrgaze.terminal.main(['convert']) == 1
+
+        output = capsys.readouterr()
+
+        assert output.out.startswith('conversions.csv: 2 images (train: 1, test: 1), converted now: 2\n')
+        assert output.err == 'ERROR: conversions failed: InvalidDicomError 1\n'

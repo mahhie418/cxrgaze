@@ -3,9 +3,13 @@
 import argparse
 import collections
 import collections.abc
+import concurrent.futures
+import os
+import pathlib
 import sys
 
 import numpy.random
+import pydicom.errors
 import rich.console
 import rich.progress
 
@@ -18,6 +22,10 @@ import cxrgaze.labels
 import cxrgaze.product
 import cxrgaze.reflacx
 import cxrgaze.split
+import cxrgaze.vindrcxr
+
+# Conversions between two saves of the record, so that a stopped run loses little.
+_BATCH = 500
 
 def main(
     arguments: list[str] | None = None
@@ -50,6 +58,8 @@ def _build() -> argparse.ArgumentParser:
     commands = parser.add_subparsers(title = 'commands', metavar = '<command>', required = True)
     cohort = commands.add_parser('cohort', help = 'write the REFLACX cohort table')
     cohort.set_defaults(handler = _cohort)
+    conversion = commands.add_parser('convert', help = 'convert the VinDr-CXR DICOM files to JPG')
+    conversion.set_defaults(handler = _convert)
 
     return parser
 
@@ -101,11 +111,71 @@ def _cohort(
 
     return 0
 
-def _track(
-    readings: collections.abc.Sequence[cxrgaze.reflacx.Reading],
-    description: str
-) -> collections.abc.Iterable[cxrgaze.reflacx.Reading]:
+def _convert(
+    _: argparse.Namespace
+) -> int:
+
+    try:
+
+        settings = cxrgaze.configuration.load()
+        sources = cxrgaze.vindrcxr.scan(settings.cxrgaze_dataset_directory)
+
+    except (cxrgaze.configuration.ConfigurationError, cxrgaze.vindrcxr.VinDrCXRError) as error:
+
+        print(f'ERROR: {error}', file = sys.stderr)
+
+        return 1
+
+    directory = pathlib.Path(os.path.join(settings.cxrgaze_cache_directory, cxrgaze.vindrcxr.FOLDER))
+    conversions = cxrgaze.vindrcxr.read(directory)
+    pending = [source for source in sources if source.stem not in conversions or not cxrgaze.vindrcxr.locate(directory, source).is_file()]
+    failures = collections.Counter()
+
+    for split in cxrgaze.vindrcxr.SPLITS: pathlib.Path(os.path.join(directory, split)).mkdir(parents = True, exist_ok = True)
+
+    with concurrent.futures.ProcessPoolExecutor() as executor:
+
+        futures = [executor.submit(cxrgaze.vindrcxr.convert, source, cxrgaze.vindrcxr.locate(directory, source)) for source in pending]
+
+        for index, future in enumerate(_track(concurrent.futures.as_completed(futures), 'Converting files', total = len(futures)), start = 1):
+
+            try:
+
+                conversion = future.result()
+
+            except (AttributeError, NotImplementedError, OSError, RuntimeError, ValueError, pydicom.errors.InvalidDicomError) as error:
+
+                failures[type(error).__name__] += 1
+
+                continue
+
+            conversions[conversion.image] = conversion
+
+            if index % _BATCH == 0: cxrgaze.vindrcxr.save(directory, conversions.values())
+
+    path = cxrgaze.vindrcxr.save(directory, conversions.values())
+    splits = collections.Counter(conversion.split for conversion in conversions.values())
+    photometrics = collections.Counter(conversion.photometric for conversion in conversions.values())
+    bits = collections.Counter(conversion.bits for conversion in conversions.values())
+
+    print(f'{path.name}: {len(conversions)} images ({', '.join(f'{split}: {splits[split]}' for split in cxrgaze.vindrcxr.SPLITS)}), converted now: {len(pending) - failures.total()}')
+    print()
+    print(f'photometric interpretation: {', '.join(f'{name} {count}' for name, count in sorted(photometrics.items()))}')
+    print(f'bits stored: {', '.join(f'{name} {count}' for name, count in sorted(bits.items()))}')
+
+    if not failures: return 0
+
+    print(f'ERROR: conversions failed: {', '.join(f'{name} {count}' for name, count in sorted(failures.items()))}', file = sys.stderr)
+
+    return 1
+
+def _track[Item](
+    items: collections.abc.Iterable[Item],
+    description: str,
+    *,
+    total: int | None = None
+) -> collections.abc.Iterable[Item]:
 
     console = rich.console.Console(stderr = True)
 
-    return rich.progress.track(readings, description = description, console = console, transient = True, disable = not console.is_terminal)
+    return rich.progress.track(items, description = description, total = total, console = console, transient = True, disable = not console.is_terminal)
