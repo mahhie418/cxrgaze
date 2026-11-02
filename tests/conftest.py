@@ -4,6 +4,7 @@ import pathlib
 
 import pytest
 
+import cxrgaze.ellipses
 import cxrgaze.labels
 import cxrgaze.reflacx
 
@@ -36,6 +37,26 @@ CERTAINTIES = {
     'P300R000003': {'Consolidation': '5'}
 }
 
+ELLIPSES = {
+    'P100R000001': [
+        ('2', '2', '12', '10', '4', 'Nodule'),
+        ('14', '4', '28', '16', '5', 'Pleural effusion'),
+        ('0', '0', '6', '6', '2', 'Mass'),
+        ('20', '0', '30', '8', '5', 'Fibrosis')
+    ],
+    'P300R000001': [
+        ('2', '4', '10', '12', '5.0', 'Atelectasis'),
+        ('8', '10', '18', '28', '3', 'Pleural abnormality')
+    ],
+    'P300R000002': [
+        ('4', '4', '16', '20', '4', 'Atelectasis'),
+        ('0', '20', '8', '30', '2', 'Pneumothorax')
+    ],
+    'P300R000003': [
+        ('5', '5', '15', '25', '5', 'Consolidation')
+    ]
+}
+
 @pytest.fixture
 def dataset(
     tmp_path: pathlib.Path
@@ -57,5 +78,11 @@ def dataset(
             path = pathlib.Path(os.path.join(directory, *cxrgaze.reflacx.IMAGES, f'p{patient[:2]}', f'p{patient}', study, f'{image}.jpg'))
             path.parent.mkdir(parents = True, exist_ok = True)
             path.write_bytes(b'xxx')
+
+            folder = pathlib.Path(os.path.join(reflacx, cxrgaze.reflacx.READINGS, reading[0]))
+            folder.mkdir(parents = True)
+            ellipses = [[*bounds, certainty, *[str(column == name) for column in LABELS[phase]]] for *bounds, certainty, name in ELLIPSES.get(reading[0], [])]
+
+            with pathlib.Path(os.path.join(folder, cxrgaze.ellipses.FILE)).open('w', encoding = 'utf-8', newline = '') as file: csv.writer(file).writerows([['xmin', 'ymin', 'xmax', 'ymax', 'certainty', *LABELS[phase]], *ellipses])
 
     return directory

@@ -41,6 +41,25 @@ def columns(
 
     return tuple(sorted({source for sources in _SOURCES.values() for source in sources}))
 
+def sources(
+    label: str,
+    phase: int
+) -> tuple[str, ...]:
+
+    """Lists the columns of a phase that a label is read from.
+
+    Args:
+        label: Label (see LABELS).
+        phase: Collection phase.
+
+    Returns:
+        The column names; empty when the phase does not give the label.
+    """
+
+    if phase != 1: return (label,)
+
+    return _SOURCES.get(label, ())
+
 def read(
     row: collections.abc.Mapping[str, str],
     phase: int
@@ -63,13 +82,25 @@ def read(
         ValueError: A certainty is not a whole number from 0 to 5.
     """
 
-    if phase != 1: return {label: _certainty(row[label]) for label in LABELS}
+    if phase != 1: return {label: parse(row[label]) for label in LABELS}
 
-    return {label: max(_certainty(row[source]) for source in _SOURCES[label]) if label in _SOURCES else None for label in LABELS}
+    return {label: max(parse(row[source]) for source in _SOURCES[label]) if label in _SOURCES else None for label in LABELS}
 
-def _certainty(
+def parse(
     value: str
 ) -> int:
+
+    """Reads one certainty as REFLACX writes it, such as 5 or 5.0.
+
+    Args:
+        value: Certainty as text.
+
+    Returns:
+        The certainty as a whole number.
+
+    Raises:
+        ValueError: The value is not a whole number from 0 to 5.
+    """
 
     try: number = float(value)
     except ValueError: number = math.nan

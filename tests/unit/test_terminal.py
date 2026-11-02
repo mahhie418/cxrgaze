@@ -51,6 +51,7 @@ class TestTerminalCommandCohort:
         assert '\n\nphase 3 readings (patients): train 2 (1), validation 0 (0), test 1 (1)\n\n' in output.out
         assert 'Atelectasis positives (certainty >= 3): train 2, validation 0, test 0\n' in output.out
         assert 'Consolidation positives (certainty >= 3): train 0, validation 0, test 1\n' in output.out
+        assert output.out.endswith('\n\nellipses: 9 in 5 readings, masks: 6 (primary positives, certainty >= 3), empty: 0\n')
         assert output.err == ''
         assert pathlib.Path(os.path.join(directory, 'reflacx.csv')).is_file()
 

@@ -12,6 +12,7 @@ PHASES = (1, 2, 3)
 MAIN = 3
 
 ROOT = ('physionet.org', 'files', 'reflacx-xray-localization', '1.0.0')
+READINGS = 'main_data'
 IMAGES = ('physionet.org', 'files', 'mimic-cxr-jpg', '2.0.0', 'files')
 
 PARTITIONS = ('train', 'validate', 'test')
@@ -23,7 +24,7 @@ _STUDY = re.compile(r's\d+')
 
 class REFLACXError(Exception):
 
-    """Raised when the REFLACX metadata do not have the expected form."""
+    """Raised when REFLACX files do not have the expected form."""
 
 @dataclasses.dataclass(frozen = True, kw_only = True, slots = True)
 class Reading:

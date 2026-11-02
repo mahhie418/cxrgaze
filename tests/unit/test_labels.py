@@ -29,6 +29,12 @@ def test_labels_column_listing() -> None:
     assert cxrgaze.labels.columns(1) == ('Atelectasis', 'Consolidation', 'Enlarged cardiac silhouette', 'Mass', 'Nodule', 'Pleural effusion', 'Pleural thickening', 'Pneumothorax')
     assert cxrgaze.labels.columns(2) == cxrgaze.labels.LABELS
 
+def test_labels_source_listing() -> None:
+
+    assert cxrgaze.labels.sources('Lung nodule or mass', 1) == ('Mass', 'Nodule')
+    assert cxrgaze.labels.sources('Enlarged hilum', 1) == ()
+    assert cxrgaze.labels.sources('Lung nodule or mass', 3) == ('Lung nodule or mass',)
+
 @pytest.mark.parametrize('certainty', CERTAINTIES)
 def test_labels_certainty_invalid(
     certainty: str
