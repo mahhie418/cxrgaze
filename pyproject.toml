@@ -1,17 +1,65 @@
 [project]
 name = "cxrgaze"
 version = "0.1.0"
-description = ""
+description = "Validates whether image-specific gaze information improves chest X-ray localisation."
 readme = "README.md"
 authors = [
     { name = "Mahiro Sakaue", email = "ss26996k@st.omu.ac.jp" }
 ]
 requires-python = ">=3.14"
-dependencies = []
+dependencies = [
+    "python-dotenv>=1.2.4",
+]
 
 [project.scripts]
-cxrgaze = "cxrgaze:main"
+cxrgaze = "cxrgaze.terminal:main"
 
 [build-system]
 requires = ["uv_build>=0.13.1,<0.14.0"]
 build-backend = "uv_build"
+
+[tool.ruff]
+src = ["src", "scripts"]
+
+[tool.ruff.lint]
+select = ["ALL"]
+ignore = [
+    "CPY", "EM", "INP", "TC", "TRY",
+    "COM812", "D201", "D202", "D211", "E501", "E701", "PTH118"
+]
+
+[tool.ruff.lint.per-file-ignores]
+"tests/**" = [
+    "D",
+    "PLR2004", "S101"
+]
+
+[tool.ruff.lint.flake8-quotes]
+inline-quotes = "single"
+
+[tool.ruff.lint.flake8-tidy-imports]
+ban-relative-imports = "all"
+
+[tool.ruff.lint.isort]
+lines-after-imports = 1
+
+[tool.ruff.lint.pydocstyle]
+convention = "google"
+
+[tool.pyright]
+extraPaths = ["scripts"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["scripts"]
+
+[tool.ty.environment]
+extra-paths = ["scripts"]
+
+[dependency-groups]
+dev = [
+    "pre-commit>=4.7.0",
+    "pytest>=9.2.0",
+    "ruff>=0.17.3",
+    "ty>=0.0.95",
+]

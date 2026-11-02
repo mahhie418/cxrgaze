@@ -1,2 +1,1 @@
-def main() -> None:
-    print("Hello from cxrgaze!")
+"""Validates whether image-specific gaze information improves chest X-ray localisation."""
