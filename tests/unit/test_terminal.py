@@ -1,9 +1,12 @@
 import os
 import pathlib
 
+import cv2
+import numpy
 import pytest
 
 import cxrgaze.product
+import cxrgaze.reflacx
 import cxrgaze.terminal
 import cxrgaze.vindrcxr
 
@@ -44,6 +47,7 @@ class TestTerminalCommandCohort:
         monkeypatch.setenv('CXRGAZE_DATASET_DIRECTORY', str(dataset))
         monkeypatch.setenv('CXRGAZE_COHORT_DIRECTORY', str(directory))
         monkeypatch.setenv('CXRGAZE_CACHE_DIRECTORY', str(directory))
+        monkeypatch.setenv('CXRGAZE_OUTPUT_DIRECTORY', str(directory))
 
         for source in cxrgaze.vindrcxr.scan(dataset): cxrgaze.vindrcxr.locate(pathlib.Path(os.path.join(directory, cxrgaze.vindrcxr.FOLDER)), source).parent.mkdir(parents = True, exist_ok = True)
 
@@ -85,6 +89,7 @@ class TestTerminalCommandCohort:
         monkeypatch.delenv('CXRGAZE_DATASET_DIRECTORY', raising = False)
         monkeypatch.delenv('CXRGAZE_COHORT_DIRECTORY', raising = False)
         monkeypatch.delenv('CXRGAZE_CACHE_DIRECTORY', raising = False)
+        monkeypatch.delenv('CXRGAZE_OUTPUT_DIRECTORY', raising = False)
 
         assert cxrgaze.terminal.main(['cohort']) == 1
 
@@ -104,6 +109,7 @@ class TestTerminalCommandCohort:
         monkeypatch.setenv('CXRGAZE_DATASET_DIRECTORY', str(tmp_path))
         monkeypatch.setenv('CXRGAZE_COHORT_DIRECTORY', str(tmp_path))
         monkeypatch.setenv('CXRGAZE_CACHE_DIRECTORY', str(tmp_path))
+        monkeypatch.setenv('CXRGAZE_OUTPUT_DIRECTORY', str(tmp_path))
 
         assert cxrgaze.terminal.main(['cohort']) == 1
 
@@ -130,6 +136,7 @@ class TestTerminalCommandConvert:
         monkeypatch.setenv('CXRGAZE_DATASET_DIRECTORY', str(dataset))
         monkeypatch.setenv('CXRGAZE_COHORT_DIRECTORY', str(directory))
         monkeypatch.setenv('CXRGAZE_CACHE_DIRECTORY', str(directory))
+        monkeypatch.setenv('CXRGAZE_OUTPUT_DIRECTORY', str(directory))
 
         assert cxrgaze.terminal.main(['convert']) == 0
 
@@ -156,6 +163,7 @@ class TestTerminalCommandConvert:
         monkeypatch.setenv('CXRGAZE_DATASET_DIRECTORY', str(dataset))
         monkeypatch.setenv('CXRGAZE_COHORT_DIRECTORY', str(tmp_path))
         monkeypatch.setenv('CXRGAZE_CACHE_DIRECTORY', str(tmp_path))
+        monkeypatch.setenv('CXRGAZE_OUTPUT_DIRECTORY', str(tmp_path))
 
         assert cxrgaze.terminal.main(['convert']) == 1
 
@@ -163,3 +171,83 @@ class TestTerminalCommandConvert:
 
         assert output.out.startswith('conversions.csv: 2 images (train: 1, test: 1), converted now: 2\n')
         assert output.err == 'ERROR: conversions failed: InvalidDicomError 1\n'
+
+class TestTerminalCommandResize:
+
+    def test_images(
+        self,
+        dataset: pathlib.Path,
+        tmp_path: pathlib.Path,
+        monkeypatch: pytest.MonkeyPatch,
+        capsys: pytest.CaptureFixture[str]
+    ) -> None:
+
+        for reading in cxrgaze.reflacx.read(dataset): cv2.imwrite(str(cxrgaze.reflacx.locate(dataset, reading)), numpy.zeros((reading.height, reading.width), dtype = numpy.uint8))
+
+        monkeypatch.chdir(tmp_path)
+        monkeypatch.setenv('CXRGAZE_DATASET_DIRECTORY', str(dataset))
+        monkeypatch.setenv('CXRGAZE_COHORT_DIRECTORY', str(tmp_path))
+        monkeypatch.setenv('CXRGAZE_CACHE_DIRECTORY', str(tmp_path))
+        monkeypatch.setenv('CXRGAZE_OUTPUT_DIRECTORY', str(tmp_path))
+
+        assert cxrgaze.terminal.main(['resize']) == 0
+
+        output = capsys.readouterr()
+
+        assert output.out == 'reflacx: 7 of 7 images resized\n'
+        assert output.err == ''
+        assert len(list(pathlib.Path(os.path.join(tmp_path, 'reflacx')).glob('*.png'))) == 7
+
+    def test_failure(
+        self,
+        dataset: pathlib.Path,
+        tmp_path: pathlib.Path,
+        monkeypatch: pytest.MonkeyPatch,
+        capsys: pytest.CaptureFixture[str]
+    ) -> None:
+
+        monkeypatch.chdir(tmp_path)
+        monkeypatch.setenv('CXRGAZE_DATASET_DIRECTORY', str(dataset))
+        monkeypatch.setenv('CXRGAZE_COHORT_DIRECTORY', str(tmp_path))
+        monkeypatch.setenv('CXRGAZE_CACHE_DIRECTORY', str(tmp_path))
+        monkeypatch.setenv('CXRGAZE_OUTPUT_DIRECTORY', str(tmp_path))
+
+        assert cxrgaze.terminal.main(['resize']) == 1
+
+        output = capsys.readouterr()
+
+        assert output.out == 'reflacx: 0 of 7 images resized\n'
+        assert output.err == 'ERROR: A MIMIC-CXR-JPG file is missing or unreadable: 7\n'
+
+class TestTerminalCommandTrain:
+
+    @pytest.mark.parametrize('arguments', [['--arm', 'free', '--weight', '1'], ['--arm', 'paired'], ['--arm', 'averaged']])
+    def test_weight(
+        self,
+        arguments: list[str],
+        capsys: pytest.CaptureFixture[str]
+    ) -> None:
+
+        assert cxrgaze.terminal.main(['train', '--seed', '0', *arguments]) == 2
+
+        output = capsys.readouterr()
+
+        assert output.out == ''
+        assert 'Give --weight for the paired, shuffled, matched and averaged arms, and not for the free arm' in output.err
+
+    def test_missing(
+        self,
+        tmp_path: pathlib.Path,
+        monkeypatch: pytest.MonkeyPatch,
+        capsys: pytest.CaptureFixture[str]
+    ) -> None:
+
+        monkeypatch.chdir(tmp_path)
+        monkeypatch.delenv('CXRGAZE_DATASET_DIRECTORY', raising = False)
+
+        assert cxrgaze.terminal.main(['train', '--arm', 'paired', '--seed', '0', '--weight', '1']) == 1
+
+        output = capsys.readouterr()
+
+        assert output.out == ''
+        assert 'CXRGAZE_DATASET_DIRECTORY is required' in output.err

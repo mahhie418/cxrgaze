@@ -1,0 +1,106 @@
+"""Classifier whose logits are the spatial means of its class activation maps."""
+
+import typing
+
+import torch
+import torchxrayvision
+
+import cxrgaze.labels
+
+# DenseNet-121 pretrained on CheXpert only, which shares no images with MIMIC-CXR or VinDr-CXR.
+WEIGHTS = 'densenet121-res224-chex'
+
+# TorchXRayVision scales 8-bit images linearly to -1024 to 1024 (torchxrayvision.utils.normalize).
+RANGE = 1024
+
+class Classifier(torch.nn.Module):
+
+    """DenseNet-121 of TorchXRayVision with a linear head on the primary diseases.
+
+    The class activation map (Zhou et al., CVPR 2016) of a disease at a grid
+    cell is the head's weights times the rectified features there. The logit
+    is the map's spatial mean plus the bias, which equals global average
+    pooling followed by the head.
+
+    Attributes:
+        features: Convolutional layers of the DenseNet, up to its last batch normalisation.
+        head: Linear layer with one output per primary disease.
+    """
+
+    def __init__(
+        self,
+        *,
+        weights: str | None = WEIGHTS
+    ) -> None:
+
+        """Builds the network and loads the pretrained weights.
+
+        Args:
+            weights: Name of the TorchXRayVision weights, downloaded on first use;
+                     None for random initialisation.
+        """
+
+        super().__init__()
+
+        network = torchxrayvision.models.DenseNet(weights = weights)
+
+        self.features = network.features
+        self.head = torch.nn.Linear(network.classifier.in_features, len(cxrgaze.labels.DISEASES))
+
+    @typing.override
+    def forward(  # ty: ignore[invalid-mutable-override]
+        self,
+        images: torch.Tensor
+    ) -> tuple[torch.Tensor, torch.Tensor]:
+
+        """Computes the logits and the class activation maps.
+
+        Args:
+            images: Batch of one-channel images in TorchXRayVision's range of
+                    -1024 to 1024, with shape (batch, 1, 224, 224).
+
+        Returns:
+            The logits, with shape (batch, diseases), and the maps, with shape
+            (batch, diseases, 7, 7), with the diseases in the order of
+            cxrgaze.labels.DISEASES.
+        """
+
+        features = torch.relu(self.features(images))
+        maps = torch.einsum('dc,bchw->bdhw', self.head.weight, features)
+
+        return maps.mean(dim = (2, 3)) + self.head.bias, maps
+
+    @typing.override
+    def __call__(
+        self,
+        images: torch.Tensor
+    ) -> tuple[torch.Tensor, torch.Tensor]:
+
+        """Runs forward through the hooks of torch.nn.Module, keeping the types of forward.
+
+        torch.nn.Module declares its call as returning Any, which would leave
+        the logits and the maps of every caller untyped.
+
+        Args:
+            images: Batch of images, as forward takes them.
+
+        Returns:
+            The logits and the maps that forward returns.
+        """
+
+        return super().__call__(images)
+
+def normalise(
+    images: torch.Tensor
+) -> torch.Tensor:
+
+    """Scales 8-bit images to the range of TorchXRayVision.
+
+    Args:
+        images: Images with values from 0 to 255.
+
+    Returns:
+        Float images with values from -1024 to 1024.
+    """
+
+    return images.float() / 255 * (RANGE * 2) - RANGE

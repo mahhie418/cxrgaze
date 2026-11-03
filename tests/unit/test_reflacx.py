@@ -2,6 +2,8 @@ import csv
 import os
 import pathlib
 
+import cv2
+import numpy
 import pytest
 
 import cxrgaze.labels
@@ -60,6 +62,59 @@ def test_reflacx_image_location(
 
     assert cxrgaze.reflacx.locate(dataset, reading) == expected
     assert expected.is_file()
+
+def test_reflacx_image_loading(
+    dataset: pathlib.Path
+) -> None:
+
+    reading = cxrgaze.reflacx.read(dataset)[2]
+    cv2.imwrite(str(cxrgaze.reflacx.locate(dataset, reading)), numpy.full((30, 20), 255, dtype = numpy.uint8))
+
+    image = cxrgaze.reflacx.load(dataset, reading)
+
+    assert image.shape == (224, 224)
+    assert image[112, 112] == 255
+    assert not image[:, :30].any()
+
+def test_reflacx_image_invalid(
+    dataset: pathlib.Path
+) -> None:
+
+    reading = cxrgaze.reflacx.read(dataset)[2]
+
+    with pytest.raises(cxrgaze.reflacx.REFLACXError, match = 'missing or unreadable'): cxrgaze.reflacx.load(dataset, reading)
+
+    cv2.imwrite(str(cxrgaze.reflacx.locate(dataset, reading)), numpy.zeros((20, 20), dtype = numpy.uint8))
+
+    with pytest.raises(cxrgaze.reflacx.REFLACXError, match = 'differs in size'): cxrgaze.reflacx.load(dataset, reading)
+
+def test_reflacx_image_resizing(
+    dataset: pathlib.Path,
+    tmp_path: pathlib.Path
+) -> None:
+
+    reading = cxrgaze.reflacx.read(dataset)[2]
+    directory = pathlib.Path(os.path.join(tmp_path, 'yyy'))
+    directory.mkdir()
+    cv2.imwrite(str(cxrgaze.reflacx.locate(dataset, reading)), numpy.arange(600, dtype = numpy.uint8).reshape(30, 20))
+
+    cxrgaze.reflacx.resize(dataset, directory, reading)
+
+    assert sorted(path.name for path in directory.iterdir()) == ['xxx3.png']
+    assert numpy.array_equal(cxrgaze.reflacx.fetch(directory, reading), cxrgaze.reflacx.load(dataset, reading))
+
+def test_reflacx_cache_invalid(
+    dataset: pathlib.Path,
+    tmp_path: pathlib.Path
+) -> None:
+
+    reading = cxrgaze.reflacx.read(dataset)[2]
+
+    with pytest.raises(cxrgaze.reflacx.REFLACXError, match = 'run cxrgaze resize first'): cxrgaze.reflacx.fetch(tmp_path, reading)
+
+    cv2.imwrite(str(pathlib.Path(os.path.join(tmp_path, 'xxx3.png'))), numpy.zeros((20, 20), dtype = numpy.uint8))
+
+    with pytest.raises(cxrgaze.reflacx.REFLACXError, match = 'not on the grid'): cxrgaze.reflacx.fetch(tmp_path, reading)
 
 def test_reflacx_metadata_missing(
     dataset: pathlib.Path
