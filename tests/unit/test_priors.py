@@ -9,7 +9,9 @@ import cxrgaze.priors
 import cxrgaze.reflacx
 import cxrgaze.vindrcxr
 
-FREQUENCY = [[1, 2, 1, 0], [2, 2, 1, 1], [2, 2, 1, 1], [1, 2, 1, 0]]
+NARROW = [[1, 1, 0, 0]] * 4
+
+WIDE = [[0, 1, 1, 0], [1, 1, 1, 1], [1, 1, 1, 1], [0, 1, 1, 0]]
 
 def reading(
     identifier: str,
@@ -63,14 +65,22 @@ def point(
 
     return heatmap
 
-def test_priors_lesion_frequency() -> None:
+def test_priors_lesion_mean() -> None:
 
     readings = [reading('xxx1', 5), reading('xxx2', 3), reading('xxx3', 2)]
     ellipses = {'xxx1': [ellipse(0, 0, 2, 4)], 'xxx2': [ellipse(0, 0, 4, 4)], 'xxx3': [ellipse(2, 0, 4, 4)]}
     priors = cxrgaze.priors.lesion(readings, ellipses, size = 4)
 
     assert list(priors) == list(cxrgaze.labels.DISEASES)
-    assert numpy.allclose(priors['Atelectasis'], numpy.array(FREQUENCY) / 20)
+    assert numpy.allclose(priors['Atelectasis'], (numpy.array(NARROW) / 8 + numpy.array(WIDE) / 12) / 2)
+
+def test_priors_lesion_frequency() -> None:
+
+    readings = [reading('xxx1', 5), reading('xxx2', 3), reading('xxx3', 2)]
+    ellipses = {'xxx1': [ellipse(0, 0, 2, 4)], 'xxx2': [ellipse(0, 0, 4, 4)], 'xxx3': [ellipse(2, 0, 4, 4)]}
+    priors = cxrgaze.priors.lesion(readings, ellipses, normalise = False, size = 4)
+
+    assert numpy.allclose(priors['Atelectasis'], (numpy.array(NARROW) + numpy.array(WIDE)) / 20)
 
 def test_priors_lesion_absence() -> None:
 
@@ -84,7 +94,7 @@ def test_priors_box_mean() -> None:
     boxes = {'xxx1': [box(0, 0, 2, 4, 'R1'), box(0, 0, 2, 2, 'R1'), box(0, 0, 4, 4, 'R2')], 'xxx2': [box(0, 0, 4, 4, 'R1')]}
     priors = cxrgaze.priors.box(images, boxes, size = 4)
 
-    assert numpy.allclose(priors['Atelectasis'], numpy.array([[2, 2, 1, 1]] * 4) / 24)
+    assert numpy.allclose(priors['Atelectasis'], numpy.array([[3, 3, 1, 1]] * 4) / 32)
     assert not priors['Pneumothorax'].any()
 
 def test_priors_gaze_mean() -> None:

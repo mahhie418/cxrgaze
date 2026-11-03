@@ -17,17 +17,22 @@ def lesion(
     readings: collections.abc.Iterable[cxrgaze.reflacx.Reading],
     ellipses: collections.abc.Mapping[str, collections.abc.Sequence[cxrgaze.ellipses.Ellipse]],
     *,
+    normalise: bool = True,
     size: int = cxrgaze.geometry.SIZE
 ) -> dict[str, numpy.typing.NDArray[numpy.float64]]:
 
     """Draws the lesion prior of each primary disease.
 
-    The prior of a disease is how often each grid pixel lies in the disease's
-    mask over the readings positive for it, scaled to sum to 1.
+    The prior of a disease is the mean, over the readings positive for it, of
+    the disease's mask scaled to sum to 1: where a pixel of a positive reading
+    taken at random lies. Without normalisation, it is how often each grid
+    pixel lies in the disease's mask, scaled to sum to 1, which gives more
+    weight to large masks.
 
     Args:
         readings: Readings to draw from, such as those of the training split.
         ellipses: Ellipses by reading identifier.
+        normalise: Whether each mask is scaled to sum to 1 before the mean.
         size: Side of the grid in pixels.
 
     Returns:
@@ -41,7 +46,10 @@ def lesion(
 
         for label in cxrgaze.labels.DISEASES:
 
-            if (reading.certainties[label] or 0) >= cxrgaze.labels.THRESHOLD: totals[label] += cxrgaze.ellipses.draw(ellipses[reading.reading], label, reading, size = size)
+            if (reading.certainties[label] or 0) < cxrgaze.labels.THRESHOLD: continue
+
+            mask = cxrgaze.ellipses.draw(ellipses[reading.reading], label, reading, size = size).astype(numpy.float64)
+            totals[label] += _scale(mask) if normalise else mask
 
     return {label: _scale(total) for label, total in totals.items()}
 
@@ -54,11 +62,10 @@ def box(
 
     """Draws the lesion prior of each primary disease from the readers' boxes.
 
-    For each image positive for a disease, the mask of every reader (the union
-    of the reader's boxes for the disease) is added, and a reader who drew
-    none adds nothing. As every VinDr-CXR training image has three readers,
-    the result scaled to sum to 1 is how often each grid pixel lies in the
-    mask of one reader taken at random per image.
+    The prior of a disease is the mean, over every image positive for it and
+    every reader who drew the disease there, of that reader's mask (the union
+    of the reader's boxes for the disease) scaled to sum to 1, as in lesion.
+    A reader who drew none adds nothing.
 
     Args:
         images: Images to draw from, such as those of the training split.
@@ -80,7 +87,7 @@ def box(
 
             if not image.labels[label]: continue
 
-            for group in readers.values(): totals[label] += cxrgaze.boxes.draw(group, label, image, size = size)
+            for group in readers.values(): totals[label] += _scale(cxrgaze.boxes.draw(group, label, image, size = size).astype(numpy.float64))
 
     return {label: _scale(total) for label, total in totals.items()}
 
