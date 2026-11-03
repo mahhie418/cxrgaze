@@ -303,7 +303,7 @@ def _train(
 
     if (namespace.arm == 'free') != (namespace.weight is None):
 
-        print('ERROR: Give --weight for the paired, shuffled and matched arms, and not for the free arm', file = sys.stderr)
+        print('ERROR: Give --weight for the paired, shuffled, matched and averaged arms, and not for the free arm', file = sys.stderr)
 
         return 2
 
@@ -327,8 +327,7 @@ def _train(
 
         return 1
 
-    owners = {reading.reading: reading for reading in members}
-    heatmaps = {recipient: cxrgaze.fixations.draw(fixations[donor], owners[donor]) for recipient, donor in _track(donors.items(), 'Drawing heatmaps', total = len(donors))}
+    heatmaps = _draw(namespace.arm, members, fixations, donors)
     blank = numpy.zeros((cxrgaze.geometry.SIZE, cxrgaze.geometry.SIZE))
 
     samples = {
@@ -387,6 +386,19 @@ def _assign(
     if arm == 'matched': return cxrgaze.donors.match(readings, generator = numpy.random.default_rng(seed))
 
     return {reading.reading: reading.reading for reading in readings}
+
+def _draw(
+    arm: str,
+    readings: list[cxrgaze.reflacx.Reading],
+    fixations: dict[str, list[cxrgaze.fixations.Fixation]],
+    donors: dict[str, str]
+) -> dict[str, numpy.typing.NDArray[numpy.float64]]:
+
+    if arm == 'averaged': return dict.fromkeys(donors, cxrgaze.priors.gaze(_track(readings, 'Drawing heatmaps'), fixations)[0])
+
+    owners = {reading.reading: reading for reading in readings}
+
+    return {recipient: cxrgaze.fixations.draw(fixations[donor], owners[donor]) for recipient, donor in _track(donors.items(), 'Drawing heatmaps', total = len(donors))}
 
 def _track[Item](
     items: collections.abc.Iterable[Item],

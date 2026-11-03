@@ -15,8 +15,9 @@ import cxrgaze.alignment
 import cxrgaze.classifier
 
 # The arms of the experiment: the gaze target of each training image is its own reading's gaze,
-# another patient's, another patient's with the nearest pattern of diseases, or none.
-ARMS = ('paired', 'shuffled', 'matched', 'free')
+# another patient's, another patient's with the nearest pattern of diseases, the mean over
+# the training readings, or none.
+ARMS = ('paired', 'shuffled', 'matched', 'averaged', 'free')
 
 # A fixed length without early stopping, as in TorchXRayVision (Cohen et al., MIDL 2022)
 # and Bigolin Lanfredi et al. (Front Radiol 2023).

@@ -221,7 +221,7 @@ class TestTerminalCommandResize:
 
 class TestTerminalCommandTrain:
 
-    @pytest.mark.parametrize('arguments', [['--arm', 'free', '--weight', '1'], ['--arm', 'paired']])
+    @pytest.mark.parametrize('arguments', [['--arm', 'free', '--weight', '1'], ['--arm', 'paired'], ['--arm', 'averaged']])
     def test_weight(
         self,
         arguments: list[str],
@@ -233,7 +233,7 @@ class TestTerminalCommandTrain:
         output = capsys.readouterr()
 
         assert output.out == ''
-        assert 'Give --weight for the paired, shuffled and matched arms, and not for the free arm' in output.err
+        assert 'Give --weight for the paired, shuffled, matched and averaged arms, and not for the free arm' in output.err
 
     def test_missing(
         self,
