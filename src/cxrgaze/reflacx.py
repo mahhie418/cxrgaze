@@ -6,6 +6,11 @@ import os
 import pathlib
 import re
 
+import cv2
+import numpy
+import numpy.typing
+
+import cxrgaze.geometry
 import cxrgaze.labels
 
 PHASES = (1, 2, 3)
@@ -115,6 +120,29 @@ def locate(
     """
 
     return pathlib.Path(os.path.join(dataset, *IMAGES, f'p{reading.patient[:2]}', f'p{reading.patient}', reading.study, f'{reading.image}.jpg'))
+
+def load(
+    dataset: pathlib.Path,
+    reading: Reading
+) -> numpy.typing.NDArray[numpy.uint8]:
+
+    """Reads the image of a reading onto the square grid.
+
+    Args:
+        dataset: Directory that holds the physionet.org download tree.
+        reading: Reading whose image is wanted.
+
+    Returns:
+        The grayscale image, padded and resized by cxrgaze.geometry.resize.
+
+    Raises:
+        REFLACXError: The JPG file is missing or unreadable, or its size differs from the metadata.
+    """
+
+    if (image := cv2.imread(str(locate(dataset, reading)), cv2.IMREAD_GRAYSCALE)) is None: raise REFLACXError('A MIMIC-CXR-JPG file is missing or unreadable')
+    if image.shape != (reading.height, reading.width): raise REFLACXError('A MIMIC-CXR-JPG file differs in size from the REFLACX metadata')
+
+    return cxrgaze.geometry.resize(numpy.asarray(image, dtype = numpy.uint8))
 
 def _parse(
     row: dict[str, str],

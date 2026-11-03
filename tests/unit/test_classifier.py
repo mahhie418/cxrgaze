@@ -17,3 +17,9 @@ def test_classifier_map_decomposition() -> None:
     assert logits.shape == (2, len(cxrgaze.labels.DISEASES))
     assert maps.shape == (2, len(cxrgaze.labels.DISEASES), 7, 7)
     assert torch.allclose(logits, pooled, atol = 1e-5)
+
+def test_classifier_image_normalisation() -> None:
+
+    images = torch.tensor([0, 255], dtype = torch.uint8)
+
+    assert cxrgaze.classifier.normalise(images).tolist() == [-1024., 1024.]

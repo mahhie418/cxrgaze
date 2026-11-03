@@ -10,6 +10,9 @@ import cxrgaze.labels
 # DenseNet-121 pretrained on CheXpert only, which shares no images with MIMIC-CXR or VinDr-CXR.
 WEIGHTS = 'densenet121-res224-chex'
 
+# TorchXRayVision scales 8-bit images linearly to -1024 to 1024 (torchxrayvision.utils.normalize).
+RANGE = 1024
+
 class Classifier(torch.nn.Module):
 
     """DenseNet-121 of TorchXRayVision with a linear head on the primary diseases.
@@ -86,3 +89,18 @@ class Classifier(torch.nn.Module):
         """
 
         return super().__call__(images)
+
+def normalise(
+    images: torch.Tensor
+) -> torch.Tensor:
+
+    """Scales 8-bit images to the range of TorchXRayVision.
+
+    Args:
+        images: Images with values from 0 to 255.
+
+    Returns:
+        Float images with values from -1024 to 1024.
+    """
+
+    return images.float() / 255 * (RANGE * 2) - RANGE

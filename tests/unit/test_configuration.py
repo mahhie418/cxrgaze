@@ -25,6 +25,7 @@ def workspace(
     monkeypatch.delenv('CXRGAZE_DATASET_DIRECTORY', raising = False)
     monkeypatch.delenv('CXRGAZE_COHORT_DIRECTORY', raising = False)
     monkeypatch.delenv('CXRGAZE_CACHE_DIRECTORY', raising = False)
+    monkeypatch.delenv('CXRGAZE_OUTPUT_DIRECTORY', raising = False)
 
     return tmp_path
 
@@ -35,11 +36,12 @@ def test_configuration_directory_relative(
     directory = pathlib.Path(os.path.join(workspace, 'xxx'))
     directory.mkdir()
 
-    settings = cxrgaze.configuration.load({'CXRGAZE_DATASET_DIRECTORY': 'xxx', 'CXRGAZE_COHORT_DIRECTORY': 'xxx', 'CXRGAZE_CACHE_DIRECTORY': 'xxx'})
+    settings = cxrgaze.configuration.load({'CXRGAZE_DATASET_DIRECTORY': 'xxx', 'CXRGAZE_COHORT_DIRECTORY': 'xxx', 'CXRGAZE_CACHE_DIRECTORY': 'xxx', 'CXRGAZE_OUTPUT_DIRECTORY': 'xxx'})
 
     assert settings.cxrgaze_dataset_directory == directory.resolve()
     assert settings.cxrgaze_cohort_directory == directory.resolve()
     assert settings.cxrgaze_cache_directory == directory.resolve()
+    assert settings.cxrgaze_output_directory == directory.resolve()
 
 @pytest.mark.parametrize('environment', ENVIRONMENTS)
 def test_configuration_value_missing(
@@ -59,6 +61,12 @@ def test_configuration_cache_missing(
 ) -> None:
 
     with pytest.raises(cxrgaze.configuration.ConfigurationError, match = 'CXRGAZE_CACHE_DIRECTORY is required'): cxrgaze.configuration.load({'CXRGAZE_DATASET_DIRECTORY': str(workspace), 'CXRGAZE_COHORT_DIRECTORY': str(workspace)})
+
+def test_configuration_output_missing(
+    workspace: pathlib.Path
+) -> None:
+
+    with pytest.raises(cxrgaze.configuration.ConfigurationError, match = 'CXRGAZE_OUTPUT_DIRECTORY is required'): cxrgaze.configuration.load({'CXRGAZE_DATASET_DIRECTORY': str(workspace), 'CXRGAZE_COHORT_DIRECTORY': str(workspace), 'CXRGAZE_CACHE_DIRECTORY': str(workspace)})
 
 def test_configuration_directory_missing(
     workspace: pathlib.Path
@@ -87,13 +95,14 @@ def test_configuration_dotenv_reading(
     directory.mkdir()
 
     file = pathlib.Path(os.path.join(workspace, '.env'))
-    file.write_text('CXRGAZE_DATASET_DIRECTORY=xxx\nCXRGAZE_COHORT_DIRECTORY=xxx\nCXRGAZE_CACHE_DIRECTORY=xxx\n', encoding = 'utf-8')
+    file.write_text('CXRGAZE_DATASET_DIRECTORY=xxx\nCXRGAZE_COHORT_DIRECTORY=xxx\nCXRGAZE_CACHE_DIRECTORY=xxx\nCXRGAZE_OUTPUT_DIRECTORY=xxx\n', encoding = 'utf-8')
 
     settings = cxrgaze.configuration.load()
 
     assert settings.cxrgaze_dataset_directory == directory.resolve()
     assert settings.cxrgaze_cohort_directory == directory.resolve()
     assert settings.cxrgaze_cache_directory == directory.resolve()
+    assert settings.cxrgaze_output_directory == directory.resolve()
 
 def test_configuration_dotenv_override(
     workspace: pathlib.Path,
@@ -104,16 +113,18 @@ def test_configuration_dotenv_override(
     directory.mkdir()
 
     file = pathlib.Path(os.path.join(workspace, '.env'))
-    file.write_text('CXRGAZE_DATASET_DIRECTORY=xxx\nCXRGAZE_COHORT_DIRECTORY=xxx\nCXRGAZE_CACHE_DIRECTORY=xxx\n', encoding = 'utf-8')
+    file.write_text('CXRGAZE_DATASET_DIRECTORY=xxx\nCXRGAZE_COHORT_DIRECTORY=xxx\nCXRGAZE_CACHE_DIRECTORY=xxx\nCXRGAZE_OUTPUT_DIRECTORY=xxx\n', encoding = 'utf-8')
 
     monkeypatch.setenv('CXRGAZE_DATASET_DIRECTORY', 'yyy')
     monkeypatch.setenv('CXRGAZE_COHORT_DIRECTORY', 'yyy')
     monkeypatch.setenv('CXRGAZE_CACHE_DIRECTORY', 'yyy')
+    monkeypatch.setenv('CXRGAZE_OUTPUT_DIRECTORY', 'yyy')
     settings = cxrgaze.configuration.load()
 
     assert settings.cxrgaze_dataset_directory == directory.resolve()
     assert settings.cxrgaze_cohort_directory == directory.resolve()
     assert settings.cxrgaze_cache_directory == directory.resolve()
+    assert settings.cxrgaze_output_directory == directory.resolve()
 
 def test_configuration_dotenv_missing(
     workspace: pathlib.Path,
@@ -123,11 +134,13 @@ def test_configuration_dotenv_missing(
     monkeypatch.setenv('CXRGAZE_DATASET_DIRECTORY', str(workspace))
     monkeypatch.setenv('CXRGAZE_COHORT_DIRECTORY', str(workspace))
     monkeypatch.setenv('CXRGAZE_CACHE_DIRECTORY', str(workspace))
+    monkeypatch.setenv('CXRGAZE_OUTPUT_DIRECTORY', str(workspace))
     settings = cxrgaze.configuration.load()
 
     assert settings.cxrgaze_dataset_directory == workspace.resolve()
     assert settings.cxrgaze_cohort_directory == workspace.resolve()
     assert settings.cxrgaze_cache_directory == workspace.resolve()
+    assert settings.cxrgaze_output_directory == workspace.resolve()
 
 def test_configuration_example_variables() -> None:
 

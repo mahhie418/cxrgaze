@@ -4,6 +4,7 @@ import argparse
 import collections
 import collections.abc
 import concurrent.futures
+import json
 import os
 import pathlib
 import sys
@@ -14,19 +15,23 @@ import numpy.typing
 import pydicom.errors
 import rich.console
 import rich.progress
+import torch
 
 import cxrgaze.attributes
 import cxrgaze.boxes
+import cxrgaze.classifier
 import cxrgaze.cohort
 import cxrgaze.configuration
 import cxrgaze.donors
 import cxrgaze.ellipses
 import cxrgaze.fixations
+import cxrgaze.geometry
 import cxrgaze.labels
 import cxrgaze.priors
 import cxrgaze.product
 import cxrgaze.reflacx
 import cxrgaze.split
+import cxrgaze.training
 import cxrgaze.vindrcxr
 
 # Conversions between two saves of the record, so that a stopped run loses little.
@@ -68,6 +73,11 @@ def _build() -> argparse.ArgumentParser:
     cohort.set_defaults(handler = _cohort)
     conversion = commands.add_parser('convert', help = 'convert the VinDr-CXR DICOM files to JPG')
     conversion.set_defaults(handler = _convert)
+    training = commands.add_parser('train', help = 'train the classifier in one arm with one seed')
+    training.add_argument('--arm', choices = cxrgaze.training.ARMS, required = True, help = 'gaze target of the training images')
+    training.add_argument('--seed', type = int, required = True, help = 'seed of the initialisation, the order, the augmentation and the donors')
+    training.add_argument('--weight', type = float, help = 'weight of the gaze alignment loss, for every arm but free')
+    training.set_defaults(handler = _train)
 
     return parser
 
@@ -246,6 +256,96 @@ def _priors(
     for label in cxrgaze.labels.DISEASES: print(f'{label} gaze prior: {sum((reading.certainties[label] or 0) >= cxrgaze.labels.THRESHOLD for reading in readings if reading.gaze)} train readings{_centre(specific[label])}')
 
     print(f'global gaze prior: {sum(reading.gaze for reading in readings)} train readings{_centre(overall)}')
+
+def _train(
+    namespace: argparse.Namespace
+) -> int:
+
+    if (namespace.arm == 'free') != (namespace.weight is None):
+
+        print('ERROR: Give --weight for the paired, shuffled and matched arms, and not for the free arm', file = sys.stderr)
+
+        return 2
+
+    weight = namespace.weight or 0.0
+
+    try:
+
+        settings = cxrgaze.configuration.load()
+        readings = cxrgaze.reflacx.read(settings.cxrgaze_dataset_directory)
+        splits = cxrgaze.split.assign(readings, generator = numpy.random.default_rng(cxrgaze.split.SEED))
+        groups = {name: [reading for reading in readings if splits.get(reading.reading) == name] for name in ('train', 'validation')}
+        members = [reading for reading in groups['train'] if reading.gaze]
+        donors = _assign(namespace.arm, members, namespace.seed)
+        fixations = {reading.reading: cxrgaze.fixations.read(settings.cxrgaze_dataset_directory, reading) for reading in _track(members, 'Reading fixations')}
+        images = {reading.reading: cxrgaze.reflacx.load(settings.cxrgaze_dataset_directory, reading) for reading in _track([*groups['train'], *groups['validation']], 'Reading images')}
+
+    except (cxrgaze.configuration.ConfigurationError, cxrgaze.reflacx.REFLACXError, cxrgaze.split.SplitError, cxrgaze.donors.DonorError) as error:
+
+        print(f'ERROR: {error}', file = sys.stderr)
+
+        return 1
+
+    owners = {reading.reading: reading for reading in members}
+    heatmaps = {recipient: cxrgaze.fixations.draw(fixations[donor], owners[donor]) for recipient, donor in _track(donors.items(), 'Drawing heatmaps', total = len(donors))}
+    blank = numpy.zeros((cxrgaze.geometry.SIZE, cxrgaze.geometry.SIZE))
+
+    samples = {
+        name: cxrgaze.training.Samples(
+            images = numpy.stack([images[reading.reading] for reading in group]),
+            heatmaps = numpy.stack([heatmaps.get(reading.reading, blank) for reading in group]).astype(numpy.float32),
+            labels = numpy.array([[(reading.certainties[label] or 0) >= cxrgaze.labels.THRESHOLD for label in cxrgaze.labels.DISEASES] for reading in group])
+        )
+        for name, group in groups.items()
+    }
+
+    # Seeded and deterministic as the PyTorch notes on reproducibility advise;
+    # cuBLAS reads its workspace setting when CUDA starts.
+    os.environ.setdefault('CUBLAS_WORKSPACE_CONFIG', ':4096:8')
+    torch.use_deterministic_algorithms(mode = True, warn_only = True)
+    torch.manual_seed(namespace.seed)
+
+    device = torch.device('cuda' if torch.cuda.is_available() else 'cpu')
+    classifier = cxrgaze.classifier.Classifier().to(device)
+
+    folder = pathlib.Path(os.path.join('classifier', namespace.arm, f'{weight:g}', str(namespace.seed)))
+    directory = pathlib.Path(os.path.join(settings.cxrgaze_output_directory, folder))
+    directory.mkdir(parents = True, exist_ok = True)
+
+    epochs: list[cxrgaze.training.Epoch] = []
+
+    for epoch in _track(cxrgaze.training.train(classifier, samples['train'], samples['validation'], weight = weight), 'Training', total = cxrgaze.training.EPOCHS):
+
+        if epoch.best: torch.save(classifier.state_dict(), os.path.join(directory, 'model.pt'))
+
+        epochs.append(epoch)
+
+    torch.save(classifier.state_dict(), os.path.join(directory, 'last.pt'))
+
+    history = [{'classification': epoch.classification, 'alignment': epoch.alignment, 'aurocs': dict(zip(cxrgaze.labels.DISEASES, epoch.aurocs, strict = True)), 'best': epoch.best} for epoch in epochs]
+    best = max(index for index, epoch in enumerate(epochs) if epoch.best)
+
+    pathlib.Path(os.path.join(directory, 'history.json')).write_text(json.dumps({'arm': namespace.arm, 'weight': weight, 'seed': namespace.seed, 'epochs': history}, indent = 2), encoding = 'utf-8')
+
+    print(f'{folder.as_posix()}: arm {namespace.arm}, weight {weight:g}, seed {namespace.seed}, device {device.type}')
+    print(f'readings: train {len(groups['train'])}, validation {len(groups['validation'])}, with gaze heatmaps {len(heatmaps)}')
+    print()
+    print(f'best epoch: {best + 1} of {len(epochs)}, validation macro AUROC: {numpy.mean(epochs[best].aurocs):.3f}')
+
+    for label, value in zip(cxrgaze.labels.DISEASES, epochs[best].aurocs, strict = True): print(f'{label} validation AUROC: {value:.3f}')
+
+    return 0
+
+def _assign(
+    arm: str,
+    readings: list[cxrgaze.reflacx.Reading],
+    seed: int
+) -> dict[str, str]:
+
+    if arm == 'shuffled': return cxrgaze.donors.shuffle(readings, generator = numpy.random.default_rng(seed))
+    if arm == 'matched': return cxrgaze.donors.match(readings, generator = numpy.random.default_rng(seed))
+
+    return {reading.reading: reading.reading for reading in readings}
 
 def _track[Item](
     items: collections.abc.Iterable[Item],
