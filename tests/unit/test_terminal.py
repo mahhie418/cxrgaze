@@ -288,3 +288,50 @@ class TestTerminalCommandTrain:
 
         assert output.out == ''
         assert 'CXRGAZE_DATASET_DIRECTORY is required' in output.err
+
+class TestTerminalCommandCheck:
+
+    def test_model(
+        self,
+        dataset: pathlib.Path,
+        tmp_path: pathlib.Path,
+        monkeypatch: pytest.MonkeyPatch,
+        capsys: pytest.CaptureFixture[str]
+    ) -> None:
+
+        for reading in cxrgaze.reflacx.read(dataset): cv2.imwrite(str(cxrgaze.reflacx.locate(dataset, reading)), numpy.zeros((reading.height, reading.width), dtype = numpy.uint8))
+
+        monkeypatch.chdir(tmp_path)
+        monkeypatch.setenv('CXRGAZE_DATASET_DIRECTORY', str(dataset))
+        monkeypatch.setenv('CXRGAZE_COHORT_DIRECTORY', str(tmp_path))
+        monkeypatch.setenv('CXRGAZE_CACHE_DIRECTORY', str(tmp_path))
+        monkeypatch.setenv('CXRGAZE_OUTPUT_DIRECTORY', str(tmp_path))
+
+        assert cxrgaze.terminal.main(['convert']) == 0
+        assert cxrgaze.terminal.main(['resize']) == 0
+
+        capsys.readouterr()
+
+        assert cxrgaze.terminal.main(['check']) == 1
+
+        output = capsys.readouterr()
+
+        assert output.out == ''
+        assert output.err == 'ERROR: The provisional model is missing; run cxrgaze train --arm paired --seed 0 --weight 0.3 first\n'
+
+    def test_missing(
+        self,
+        tmp_path: pathlib.Path,
+        monkeypatch: pytest.MonkeyPatch,
+        capsys: pytest.CaptureFixture[str]
+    ) -> None:
+
+        monkeypatch.chdir(tmp_path)
+        monkeypatch.delenv('CXRGAZE_DATASET_DIRECTORY', raising = False)
+
+        assert cxrgaze.terminal.main(['check']) == 1
+
+        output = capsys.readouterr()
+
+        assert output.out == ''
+        assert 'CXRGAZE_DATASET_DIRECTORY is required' in output.err

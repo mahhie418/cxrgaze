@@ -1,4 +1,4 @@
-"""Square padding and resizing of images, with the matching transform of coordinates."""
+"""Square padding and resizing of images, with the matching transform of coordinates, and the centre crop that the padding replaces."""
 
 import dataclasses
 
@@ -94,3 +94,79 @@ def resize(
     square[top:top + height, left:left + width] = image
 
     return numpy.asarray(cv2.resize(square, (size, size), interpolation = cv2.INTER_AREA), dtype = numpy.uint8)
+
+def square(
+    width: int,
+    height: int
+) -> tuple[int, int, int]:
+
+    """Finds the centred square that a centre crop keeps.
+
+    The square is the one TorchXRayVision's XRayCenterCrop keeps, after which
+    its chex weights were trained (Cohen et al., MIDL 2022, train_model.py):
+    its side is the shorter side of the image, and its left and top edges are
+    half the width and half the height less half the side, each half rounded down.
+
+    Args:
+        width: Image width in pixels.
+        height: Image height in pixels.
+
+    Returns:
+        The left and top edges and the side of the square, in image pixels.
+    """
+
+    side = min(width, height)
+
+    return width // 2 - side // 2, height // 2 - side // 2, side
+
+def crop(
+    image: numpy.typing.NDArray[numpy.uint8],
+    *,
+    size: int = SIZE
+) -> numpy.typing.NDArray[numpy.uint8]:
+
+    """Crops a grayscale image to its centred square and resizes it.
+
+    Uses area interpolation, as resize does, so the two differ only in cutting
+    the long side instead of padding the short one.
+
+    Args:
+        image: Grayscale image, with rows first.
+        size: Side of the result in pixels.
+
+    Returns:
+        The size by size image.
+    """
+
+    height, width = image.shape
+    left, top, side = square(width, height)
+
+    return numpy.asarray(cv2.resize(image[top:top + side, left:left + side], (size, size), interpolation = cv2.INTER_AREA), dtype = numpy.uint8)
+
+def window(
+    width: int,
+    height: int,
+    *,
+    size: int = SIZE
+) -> numpy.typing.NDArray[numpy.bool]:
+
+    """Marks the grid pixels of a padded image that its centre crop would keep.
+
+    A grid pixel is kept when its centre lies inside the centred square, as
+    for the masks of ellipses and boxes.
+
+    Args:
+        width: Image width in pixels.
+        height: Image height in pixels.
+        size: Side of the grid in pixels.
+
+    Returns:
+        The size by size mask of the kept pixels, with rows first.
+    """
+
+    left, top, side = square(width, height)
+    (xmin, ymin), (xmax, ymax) = transform(numpy.array([[left, top], [left + side, top + side]], dtype = numpy.float64), place(width, height, size = size))
+    centres = numpy.arange(size) + 0.5
+    columns, rows = centres[numpy.newaxis, :], centres[:, numpy.newaxis]
+
+    return (xmin <= columns) & (columns < xmax) & (ymin <= rows) & (rows < ymax)

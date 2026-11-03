@@ -133,6 +133,22 @@ def test_vindrcxr_image_loading(
     assert pixels[112, 112] == 255
     assert not pixels[:, :30].any()
 
+def test_vindrcxr_image_cropping(
+    tmp_path: pathlib.Path
+) -> None:
+
+    image = cxrgaze.vindrcxr.Image(image = 'xxx3', split = 'test', width = 20, height = 30, labels = {})
+
+    folder = pathlib.Path(os.path.join(tmp_path, 'test'))
+    folder.mkdir()
+
+    cv2.imwrite(os.path.join(folder, 'xxx3.jpg'), numpy.full((30, 20), 255, dtype = numpy.uint8))
+
+    pixels = cxrgaze.vindrcxr.load(tmp_path, image, crop = True)
+
+    assert pixels.shape == (224, 224)
+    assert pixels.min() == 255
+
 def test_vindrcxr_image_invalid(
     tmp_path: pathlib.Path
 ) -> None:

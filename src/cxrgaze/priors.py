@@ -1,6 +1,5 @@
 """Lesion priors and static gaze priors drawn from the training readings and images."""
 
-import collections
 import collections.abc
 
 import numpy
@@ -75,9 +74,7 @@ def box(
 
     for image in images:
 
-        readers = collections.defaultdict(list)
-
-        for item in boxes.get(image.image, []): readers[item.reader].append(item)
+        readers = cxrgaze.boxes.group(boxes.get(image.image, []))
 
         for label in cxrgaze.labels.DISEASES:
 

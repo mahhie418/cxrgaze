@@ -4,7 +4,10 @@ import argparse
 import collections
 import collections.abc
 import concurrent.futures
+import functools
+import itertools
 import json
+import math
 import os
 import pathlib
 import sys
@@ -37,8 +40,13 @@ import cxrgaze.vindrcxr
 # Conversions between two saves of the record, so that a stopped run loses little.
 _BATCH = 500
 
-# Seed of the donors that the cohort command reports; training draws them with each model's seed.
+# Seed of the donors that the cohort command reports and of the augmentation that the check
+# command draws; training draws both with each model's seed.
 _SEED = 0
+
+# The provisional model whose classification AUROC on VinDr-CXR train checks the preprocessing
+# before the external test: the arm, the weight and the seed of a pilot run.
+_PROVISIONAL = ('paired', 0.3, 0)
 
 def main(
     arguments: list[str] | None = None
@@ -80,8 +88,29 @@ def _build() -> argparse.ArgumentParser:
     training.add_argument('--seed', type = int, required = True, help = 'seed of the initialisation, the order, the augmentation and the donors')
     training.add_argument('--weight', type = float, help = 'weight of the gaze alignment loss, for every arm but free')
     training.set_defaults(handler = _train)
+    checking = commands.add_parser('check', help = 'check the padding, the augmentation and a provisional model')
+    checking.set_defaults(handler = _check)
 
     return parser
+
+def _box(
+    radiographs: list[cxrgaze.vindrcxr.Image],
+    annotations: dict[str, list[cxrgaze.boxes.Box]]
+) -> None:
+
+    shares = {label: [] for label in cxrgaze.labels.DISEASES}
+
+    for radiograph in _track(radiographs, 'Drawing box masks'):
+
+        window = cxrgaze.geometry.window(radiograph.width, radiograph.height)
+
+        for label, group in itertools.product(cxrgaze.labels.DISEASES, cxrgaze.boxes.group(annotations.get(radiograph.image, [])).values()):
+
+            if radiograph.labels[label] and (mask := cxrgaze.boxes.draw(group, label, radiograph)).any(): shares[label].append(float((~window[mask]).mean()))
+
+    print()
+
+    for label in cxrgaze.labels.DISEASES: print(f'{label} box masks cut by the crop: {sum(share > 0 for share in shares[label])} of {len(shares[label])} reader masks on train positives, mean {numpy.mean(shares[label]):.1%} of each')
 
 def _centre(
     prior: numpy.typing.NDArray[numpy.float64]
@@ -92,6 +121,90 @@ def _centre(
     rows, columns = numpy.indices(prior.shape) + 0.5
 
     return f', centre ({(prior * columns).sum():.1f}, {(prior * rows).sum():.1f})'
+
+def _check(
+    _: argparse.Namespace
+) -> int:
+
+    try:
+
+        settings = cxrgaze.configuration.load()
+        readings = cxrgaze.reflacx.read(settings.cxrgaze_dataset_directory)
+        splits = cxrgaze.split.assign(readings, generator = numpy.random.default_rng(cxrgaze.split.SEED))
+        groups = {name: [reading for reading in readings if splits.get(reading.reading) == name] for name in ('train', 'validation')}
+        ellipses = {reading.reading: cxrgaze.ellipses.read(settings.cxrgaze_dataset_directory, reading) for reading in _track(groups['train'], 'Reading ellipses')}
+        fixations = {reading.reading: cxrgaze.fixations.read(settings.cxrgaze_dataset_directory, reading) for reading in _track(groups['train'], 'Reading fixations') if reading.gaze}
+        folder = pathlib.Path(os.path.join(settings.cxrgaze_cache_directory, cxrgaze.vindrcxr.FOLDER))
+        radiographs = [radiograph for radiograph in cxrgaze.vindrcxr.describe(settings.cxrgaze_dataset_directory, cxrgaze.vindrcxr.read(folder)) if radiograph.split == 'train']
+        annotations = cxrgaze.boxes.read(settings.cxrgaze_dataset_directory, 'train')
+        cache = pathlib.Path(os.path.join(settings.cxrgaze_cache_directory, cxrgaze.reflacx.FOLDER))
+        members = [*groups['train'], *groups['validation']]
+        padded = (numpy.stack([cxrgaze.reflacx.fetch(cache, reading) for reading in _track(members, 'Reading images')]), numpy.stack([cxrgaze.vindrcxr.fetch(folder, radiograph) for radiograph in _track(radiographs, 'Reading VinDr-CXR images')]))
+
+    except (cxrgaze.configuration.ConfigurationError, cxrgaze.reflacx.REFLACXError, cxrgaze.split.SplitError, cxrgaze.vindrcxr.VinDrCXRError) as error:
+
+        print(f'ERROR: {error}', file = sys.stderr)
+
+        return 1
+
+    arm, weight, seed = _PROVISIONAL
+    path = pathlib.Path(os.path.join(settings.cxrgaze_output_directory, _folder(arm, weight, seed), 'model.pt'))
+
+    if not path.is_file():
+
+        print(f'ERROR: The provisional model is missing; run cxrgaze train --arm {arm} --seed {seed} --weight {weight:g} first', file = sys.stderr)
+
+        return 1
+
+    try:
+
+        cropped = _crop(settings.cxrgaze_dataset_directory, members, folder, radiographs)
+
+    except (cxrgaze.reflacx.REFLACXError, cxrgaze.vindrcxr.VinDrCXRError) as error:
+
+        print(f'ERROR: {error}', file = sys.stderr)
+
+        return 1
+
+    heatmaps = {reading.reading: cxrgaze.fixations.draw(fixations[reading.reading], reading) for reading in _track(groups['train'], 'Drawing heatmaps') if reading.gaze}
+    masks = {reading.reading: {label: mask for label in cxrgaze.labels.DISEASES if (reading.certainties[label] or 0) >= cxrgaze.labels.THRESHOLD and (mask := cxrgaze.ellipses.draw(ellipses[reading.reading], label, reading)).any()} for reading in _track(groups['train'], 'Drawing masks')}
+    references = numpy.array([[(reading.certainties[label] or 0) >= cxrgaze.labels.THRESHOLD for label in cxrgaze.labels.DISEASES] for reading in members])
+    findings = numpy.array([[radiograph.labels[label] for label in cxrgaze.labels.DISEASES] for radiograph in radiographs])
+    start = len(groups['train'])
+
+    device = torch.device('cuda' if torch.cuda.is_available() else 'cpu')
+    pretrained = cxrgaze.classifier.Classifier(pretrained = True).to(device)
+    provisional = cxrgaze.classifier.Classifier(weights = None).to(device)
+
+    provisional.load_state_dict(torch.load(path, map_location = device, weights_only = True))
+
+    print(f'off-the-shelf model: {cxrgaze.classifier.WEIGHTS}, provisional model: {_folder(arm, weight, seed).as_posix()}, device {device.type}')
+
+    _classify(f'REFLACX train and validation ({len(members)} images)', references, padded[0], cropped[0], pretrained)
+    _classify(f'VinDr-CXR train ({len(radiographs)} images)', findings, padded[1], cropped[1], pretrained)
+    _trial({'REFLACX validation': (references[start:], padded[0][start:]), 'VinDr-CXR train': (findings, padded[1])}, provisional)
+    _cut(groups['train'], fixations, heatmaps, masks)
+    _box(radiographs, annotations)
+    _push(groups['train'], heatmaps, masks)
+
+    return 0
+
+def _classify(
+    name: str,
+    labels: numpy.typing.NDArray[numpy.bool],
+    padded: numpy.typing.NDArray[numpy.uint8],
+    cropped: numpy.typing.NDArray[numpy.uint8],
+    classifier: cxrgaze.classifier.Classifier
+) -> None:
+
+    padding = cxrgaze.training.auroc(labels, cxrgaze.training.predict(classifier, padded))
+    cropping = cxrgaze.training.auroc(labels, cxrgaze.training.predict(classifier, cropped))
+
+    print()
+
+    for label, first, second in zip(cxrgaze.labels.DISEASES, padding, cropping, strict = True): print(f'{label} ({cxrgaze.classifier.PATHOLOGIES[label]}) AUROC of the off-the-shelf model on {name}: padding {first:.3f}, crop {second:.3f}')
+
+    print(f'macro AUROC of the off-the-shelf model on {name}: padding {numpy.mean(padding):.3f}, crop {numpy.mean(cropping):.3f}')
 
 def _cohort(
     _: argparse.Namespace
@@ -219,6 +332,43 @@ def _convert(
 
     return 1
 
+def _crop(
+    dataset: pathlib.Path,
+    readings: list[cxrgaze.reflacx.Reading],
+    folder: pathlib.Path,
+    radiographs: list[cxrgaze.vindrcxr.Image]
+) -> tuple[numpy.typing.NDArray[numpy.uint8], numpy.typing.NDArray[numpy.uint8]]:
+
+    with concurrent.futures.ProcessPoolExecutor() as executor:
+
+        images = list(_track(executor.map(functools.partial(cxrgaze.reflacx.load, dataset, crop = True), readings), 'Cropping images', total = len(readings)))
+        pictures = list(_track(executor.map(functools.partial(cxrgaze.vindrcxr.load, folder, crop = True), radiographs), 'Cropping VinDr-CXR images', total = len(radiographs)))
+
+    return numpy.stack(images), numpy.stack(pictures)
+
+def _cut(
+    readings: list[cxrgaze.reflacx.Reading],
+    fixations: dict[str, list[cxrgaze.fixations.Fixation]],
+    heatmaps: dict[str, numpy.typing.NDArray[numpy.float64]],
+    masks: dict[str, dict[str, numpy.typing.NDArray[numpy.bool]]]
+) -> None:
+
+    windows = {reading.reading: cxrgaze.geometry.window(reading.width, reading.height) for reading in readings}
+    squares = {reading.reading: cxrgaze.geometry.square(reading.width, reading.height) for reading in readings}
+    shown = [(fixation, squares[reading.reading]) for reading in readings if reading.gaze for fixation in fixations[reading.reading] if 0 <= fixation.x < reading.width and 0 <= fixation.y < reading.height]
+    outside = sum(not (left <= fixation.x < left + side and top <= fixation.y < top + side) for fixation, (left, top, side) in shown)
+    losses = [float(heatmap[~windows[reading]].sum()) for reading, heatmap in heatmaps.items()]
+
+    print()
+
+    for label in cxrgaze.labels.DISEASES:
+
+        shares = [float((~windows[reading][drawn[label]]).mean()) for reading, drawn in masks.items() if label in drawn]
+
+        print(f'{label} ellipse masks cut by the crop: {sum(share > 0 for share in shares)} of {len(shares)} train positives, mean {numpy.mean(shares):.1%} of each')
+
+    print(f'fixations cut by the crop: {outside} of {len(shown)} on the image in {len(heatmaps)} train readings, mean {numpy.mean(losses):.1%} of each gaze heatmap')
+
 def _donors(
     readings: list[cxrgaze.reflacx.Reading],
     shuffled: dict[str, str],
@@ -231,6 +381,14 @@ def _donors(
     print()
     print(f'shuffled donors (seed {_SEED}): {len(shuffled)} train readings, same patient: {sum(patients[recipient] == patients[donor] for recipient, donor in shuffled.items())}')
     print(f'matched donors (seed {_SEED}): {len(matched)} train readings in {len(set(patterns.values()))} patterns, exact: {sum(patterns[recipient] == patterns[donor] for recipient, donor in matched.items())}, same patient: {sum(patients[recipient] == patients[donor] for recipient, donor in matched.items())}')
+
+def _folder(
+    arm: str,
+    weight: float,
+    seed: int
+) -> pathlib.Path:
+
+    return pathlib.Path(os.path.join('classifier', arm, f'{weight:g}', str(seed)))
 
 def _priors(
     readings: list[cxrgaze.reflacx.Reading],
@@ -258,6 +416,30 @@ def _priors(
     for label in cxrgaze.labels.DISEASES: print(f'{label} gaze prior: {sum((reading.certainties[label] or 0) >= cxrgaze.labels.THRESHOLD for reading in readings if reading.gaze)} train readings{_centre(specific[label])}')
 
     print(f'global gaze prior: {sum(reading.gaze for reading in readings)} train readings{_centre(overall)}')
+
+def _push(
+    readings: list[cxrgaze.reflacx.Reading],
+    heatmaps: dict[str, numpy.typing.NDArray[numpy.float64]],
+    masks: dict[str, dict[str, numpy.typing.NDArray[numpy.bool]]]
+) -> None:
+
+    gaze = []
+    lesions = {label: [] for label in cxrgaze.labels.DISEASES}
+
+    torch.manual_seed(_SEED)
+
+    for reading in _track(readings, 'Drawing augmentations'):
+
+        outside = cxrgaze.training.push(cxrgaze.training.EPOCHS)
+
+        if reading.reading in heatmaps: gaze.extend((outside * heatmaps[reading.reading]).sum(axis = (1, 2)).tolist())
+
+        for label, mask in masks[reading.reading].items(): lesions[label].extend(((outside & mask).sum(axis = (1, 2)) / mask.sum()).tolist())
+
+    print()
+    print(f'gaze heatmaps pushed out by the augmentation ({cxrgaze.training.EPOCHS} draws per train reading, seed {_SEED}): mean {numpy.mean(gaze):.1%}, at most {max(gaze, default = math.nan):.1%}')
+
+    for label, shares in lesions.items(): print(f'{label} ellipse masks pushed out by the augmentation: mean {numpy.mean(shares):.1%}, wholly in {numpy.mean(numpy.array(shares) == 1):.1%} of draws')
 
 def _resize(
     _: argparse.Namespace
@@ -350,7 +532,7 @@ def _train(
     device = torch.device('cuda' if torch.cuda.is_available() else 'cpu')
     classifier = cxrgaze.classifier.Classifier().to(device)
 
-    folder = pathlib.Path(os.path.join('classifier', namespace.arm, f'{weight:g}', str(namespace.seed)))
+    folder = _folder(namespace.arm, weight, namespace.seed)
     directory = pathlib.Path(os.path.join(settings.cxrgaze_output_directory, folder))
     directory.mkdir(parents = True, exist_ok = True)
 
@@ -377,6 +559,19 @@ def _train(
     for label, value in zip(cxrgaze.labels.DISEASES, epochs[best].aurocs, strict = True): print(f'{label} validation AUROC: {value:.3f}')
 
     return 0
+
+def _trial(
+    samples: dict[str, tuple[numpy.typing.NDArray[numpy.bool], numpy.typing.NDArray[numpy.uint8]]],
+    classifier: cxrgaze.classifier.Classifier
+) -> None:
+
+    aurocs = {name: cxrgaze.training.auroc(labels, cxrgaze.training.predict(classifier, images)) for name, (labels, images) in samples.items()}
+
+    print()
+
+    for index, label in enumerate(cxrgaze.labels.DISEASES): print(f'{label} AUROC of the provisional model: {', '.join(f'{name} {values[index]:.3f}' for name, values in aurocs.items())}')
+
+    print(f'macro AUROC of the provisional model: {', '.join(f'{name} {numpy.mean(values):.3f}' for name, values in aurocs.items())}')
 
 def _assign(
     arm: str,

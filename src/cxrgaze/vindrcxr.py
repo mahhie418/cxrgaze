@@ -334,7 +334,9 @@ def write(
 
 def load(
     directory: pathlib.Path,
-    image: Image
+    image: Image,
+    *,
+    crop: bool = False
 ) -> numpy.typing.NDArray[numpy.uint8]:
 
     """Reads the JPG of an image onto the square grid.
@@ -342,9 +344,11 @@ def load(
     Args:
         directory: Folder of the JPGs (FOLDER under the cache directory).
         image: Image whose JPG is wanted.
+        crop: Whether to crop the image to its centred square instead of padding it.
 
     Returns:
-        The grayscale image, padded and resized by cxrgaze.geometry.resize.
+        The grayscale image, padded and resized by cxrgaze.geometry.resize,
+        or cropped and resized by cxrgaze.geometry.crop.
 
     Raises:
         VinDrCXRError: The JPG file is missing or unreadable, or its size differs from its conversion.
@@ -353,7 +357,7 @@ def load(
     if (pixels := cv2.imread(os.path.join(directory, image.split, f'{image.image}.jpg'), cv2.IMREAD_GRAYSCALE)) is None: raise VinDrCXRError('A VinDr-CXR JPG file is missing or unreadable; run cxrgaze convert first')
     if pixels.shape != (image.height, image.width): raise VinDrCXRError(f'A VinDr-CXR JPG file differs in size from {RECORD}')
 
-    return cxrgaze.geometry.resize(numpy.asarray(pixels, dtype = numpy.uint8))
+    return (cxrgaze.geometry.crop if crop else cxrgaze.geometry.resize)(numpy.asarray(pixels, dtype = numpy.uint8))
 
 def resize(
     directory: pathlib.Path,

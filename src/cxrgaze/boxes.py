@@ -130,6 +130,25 @@ def draw(
 
     return mask & (left <= columns) & (columns < right) & (top <= rows) & (rows < bottom)
 
+def group(
+    boxes: collections.abc.Iterable[Box]
+) -> dict[str, list[Box]]:
+
+    """Groups the boxes of one training image by reader.
+
+    Args:
+        boxes: Boxes of the image.
+
+    Returns:
+        The boxes of each reader who drew any, in the order of the file.
+    """
+
+    readers: dict[str, list[Box]] = {}
+
+    for box in boxes: readers.setdefault(box.reader, []).append(box)
+
+    return readers
+
 def _parse(
     row: dict[str, str]
 ) -> Box:
