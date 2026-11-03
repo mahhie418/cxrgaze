@@ -73,7 +73,7 @@ def _build() -> argparse.ArgumentParser:
     cohort.set_defaults(handler = _cohort)
     conversion = commands.add_parser('convert', help = 'convert the VinDr-CXR DICOM files to JPG')
     conversion.set_defaults(handler = _convert)
-    resizing = commands.add_parser('resize', help = 'pad and resize the REFLACX images once for training')
+    resizing = commands.add_parser('resize', help = 'pad and resize the REFLACX and VinDr-CXR images once')
     resizing.set_defaults(handler = _resize)
     training = commands.add_parser('train', help = 'train the classifier in one arm with one seed')
     training.add_argument('--arm', choices = cxrgaze.training.ARMS, required = True, help = 'gaze target of the training images')
@@ -267,8 +267,10 @@ def _resize(
 
         settings = cxrgaze.configuration.load()
         readings = cxrgaze.reflacx.read(settings.cxrgaze_dataset_directory)
+        folder = pathlib.Path(os.path.join(settings.cxrgaze_cache_directory, cxrgaze.vindrcxr.FOLDER))
+        radiographs = cxrgaze.vindrcxr.describe(settings.cxrgaze_dataset_directory, cxrgaze.vindrcxr.read(folder))
 
-    except (cxrgaze.configuration.ConfigurationError, cxrgaze.reflacx.REFLACXError) as error:
+    except (cxrgaze.configuration.ConfigurationError, cxrgaze.reflacx.REFLACXError, cxrgaze.vindrcxr.VinDrCXRError) as error:
 
         print(f'ERROR: {error}', file = sys.stderr)
 
@@ -276,24 +278,24 @@ def _resize(
 
     directory = pathlib.Path(os.path.join(settings.cxrgaze_cache_directory, cxrgaze.reflacx.FOLDER))
     images = {reading.image: reading for reading in readings}
-    failures: collections.Counter[str] = collections.Counter()
+    failures: list[tuple[str, str]] = []
 
     directory.mkdir(parents = True, exist_ok = True)
 
     with concurrent.futures.ProcessPoolExecutor() as executor:
 
-        futures = [executor.submit(cxrgaze.reflacx.resize, settings.cxrgaze_dataset_directory, directory, reading) for reading in images.values()]
+        futures = {executor.submit(cxrgaze.reflacx.resize, settings.cxrgaze_dataset_directory, directory, reading): directory.name for reading in images.values()} | {executor.submit(cxrgaze.vindrcxr.resize, folder, radiograph): folder.name for radiograph in radiographs}
 
         for future in _track(concurrent.futures.as_completed(futures), 'Resizing images', total = len(futures)):
 
             try: future.result()
-            except cxrgaze.reflacx.REFLACXError as error: failures[str(error)] += 1
+            except (cxrgaze.reflacx.REFLACXError, cxrgaze.vindrcxr.VinDrCXRError) as error: failures.append((futures[future], str(error)))
 
-    print(f'{directory.name}: {len(images) - failures.total()} of {len(images)} images resized')
+    for name, total in collections.Counter(futures.values()).items(): print(f'{name}: {total - sum(source == name for source, _ in failures)} of {total} images resized')
 
     if not failures: return 0
 
-    for message, count in sorted(failures.items()): print(f'ERROR: {message}: {count}', file = sys.stderr)
+    for message, count in collections.Counter(message for _, message in sorted(failures)).items(): print(f'ERROR: {message}: {count}', file = sys.stderr)
 
     return 1
 

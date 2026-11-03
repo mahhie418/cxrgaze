@@ -196,15 +196,46 @@ class TestTerminalCommandResize:
         monkeypatch.setenv('CXRGAZE_CACHE_DIRECTORY', str(tmp_path))
         monkeypatch.setenv('CXRGAZE_OUTPUT_DIRECTORY', str(tmp_path))
 
+        assert cxrgaze.terminal.main(['convert']) == 0
+
+        capsys.readouterr()
+
         assert cxrgaze.terminal.main(['resize']) == 0
 
         output = capsys.readouterr()
 
-        assert output.out == 'reflacx: 7 of 7 images resized\n'
+        assert output.out == 'reflacx: 7 of 7 images resized\nvindr-cxr: 3 of 3 images resized\n'
         assert output.err == ''
         assert len(list(pathlib.Path(os.path.join(tmp_path, 'reflacx')).glob('*.png'))) == 7
+        assert len(list(pathlib.Path(os.path.join(tmp_path, 'vindr-cxr')).glob('*/*.png'))) == 3
 
     def test_failure(
+        self,
+        dataset: pathlib.Path,
+        tmp_path: pathlib.Path,
+        monkeypatch: pytest.MonkeyPatch,
+        capsys: pytest.CaptureFixture[str]
+    ) -> None:
+
+        monkeypatch.chdir(tmp_path)
+        monkeypatch.setenv('CXRGAZE_DATASET_DIRECTORY', str(dataset))
+        monkeypatch.setenv('CXRGAZE_COHORT_DIRECTORY', str(tmp_path))
+        monkeypatch.setenv('CXRGAZE_CACHE_DIRECTORY', str(tmp_path))
+        monkeypatch.setenv('CXRGAZE_OUTPUT_DIRECTORY', str(tmp_path))
+
+        assert cxrgaze.terminal.main(['convert']) == 0
+
+        pathlib.Path(os.path.join(tmp_path, 'vindr-cxr', 'train', 'xxx1.jpg')).unlink()
+        capsys.readouterr()
+
+        assert cxrgaze.terminal.main(['resize']) == 1
+
+        output = capsys.readouterr()
+
+        assert output.out == 'reflacx: 0 of 7 images resized\nvindr-cxr: 2 of 3 images resized\n'
+        assert output.err == 'ERROR: A MIMIC-CXR-JPG file is missing or unreadable: 7\nERROR: A VinDr-CXR JPG file is missing or unreadable; run cxrgaze convert first: 1\n'
+
+    def test_conversion(
         self,
         dataset: pathlib.Path,
         tmp_path: pathlib.Path,
@@ -222,8 +253,8 @@ class TestTerminalCommandResize:
 
         output = capsys.readouterr()
 
-        assert output.out == 'reflacx: 0 of 7 images resized\n'
-        assert output.err == 'ERROR: A MIMIC-CXR-JPG file is missing or unreadable: 7\n'
+        assert output.out == ''
+        assert output.err == 'ERROR: conversions.csv lacks images, so run the convert command first: 3\n'
 
 class TestTerminalCommandTrain:
 
