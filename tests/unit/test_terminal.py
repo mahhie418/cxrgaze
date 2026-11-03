@@ -1,9 +1,12 @@
 import os
 import pathlib
 
+import cv2
+import numpy
 import pytest
 
 import cxrgaze.product
+import cxrgaze.reflacx
 import cxrgaze.terminal
 import cxrgaze.vindrcxr
 
@@ -168,6 +171,53 @@ class TestTerminalCommandConvert:
 
         assert output.out.startswith('conversions.csv: 2 images (train: 1, test: 1), converted now: 2\n')
         assert output.err == 'ERROR: conversions failed: InvalidDicomError 1\n'
+
+class TestTerminalCommandResize:
+
+    def test_images(
+        self,
+        dataset: pathlib.Path,
+        tmp_path: pathlib.Path,
+        monkeypatch: pytest.MonkeyPatch,
+        capsys: pytest.CaptureFixture[str]
+    ) -> None:
+
+        for reading in cxrgaze.reflacx.read(dataset): cv2.imwrite(str(cxrgaze.reflacx.locate(dataset, reading)), numpy.zeros((reading.height, reading.width), dtype = numpy.uint8))
+
+        monkeypatch.chdir(tmp_path)
+        monkeypatch.setenv('CXRGAZE_DATASET_DIRECTORY', str(dataset))
+        monkeypatch.setenv('CXRGAZE_COHORT_DIRECTORY', str(tmp_path))
+        monkeypatch.setenv('CXRGAZE_CACHE_DIRECTORY', str(tmp_path))
+        monkeypatch.setenv('CXRGAZE_OUTPUT_DIRECTORY', str(tmp_path))
+
+        assert cxrgaze.terminal.main(['resize']) == 0
+
+        output = capsys.readouterr()
+
+        assert output.out == 'reflacx: 7 of 7 images resized\n'
+        assert output.err == ''
+        assert len(list(pathlib.Path(os.path.join(tmp_path, 'reflacx')).glob('*.png'))) == 7
+
+    def test_failure(
+        self,
+        dataset: pathlib.Path,
+        tmp_path: pathlib.Path,
+        monkeypatch: pytest.MonkeyPatch,
+        capsys: pytest.CaptureFixture[str]
+    ) -> None:
+
+        monkeypatch.chdir(tmp_path)
+        monkeypatch.setenv('CXRGAZE_DATASET_DIRECTORY', str(dataset))
+        monkeypatch.setenv('CXRGAZE_COHORT_DIRECTORY', str(tmp_path))
+        monkeypatch.setenv('CXRGAZE_CACHE_DIRECTORY', str(tmp_path))
+        monkeypatch.setenv('CXRGAZE_OUTPUT_DIRECTORY', str(tmp_path))
+
+        assert cxrgaze.terminal.main(['resize']) == 1
+
+        output = capsys.readouterr()
+
+        assert output.out == 'reflacx: 0 of 7 images resized\n'
+        assert output.err == 'ERROR: A MIMIC-CXR-JPG file is missing or unreadable: 7\n'
 
 class TestTerminalCommandTrain:
 

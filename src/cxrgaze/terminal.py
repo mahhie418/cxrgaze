@@ -73,6 +73,8 @@ def _build() -> argparse.ArgumentParser:
     cohort.set_defaults(handler = _cohort)
     conversion = commands.add_parser('convert', help = 'convert the VinDr-CXR DICOM files to JPG')
     conversion.set_defaults(handler = _convert)
+    resizing = commands.add_parser('resize', help = 'pad and resize the REFLACX images once for training')
+    resizing.set_defaults(handler = _resize)
     training = commands.add_parser('train', help = 'train the classifier in one arm with one seed')
     training.add_argument('--arm', choices = cxrgaze.training.ARMS, required = True, help = 'gaze target of the training images')
     training.add_argument('--seed', type = int, required = True, help = 'seed of the initialisation, the order, the augmentation and the donors')
@@ -257,6 +259,44 @@ def _priors(
 
     print(f'global gaze prior: {sum(reading.gaze for reading in readings)} train readings{_centre(overall)}')
 
+def _resize(
+    _: argparse.Namespace
+) -> int:
+
+    try:
+
+        settings = cxrgaze.configuration.load()
+        readings = cxrgaze.reflacx.read(settings.cxrgaze_dataset_directory)
+
+    except (cxrgaze.configuration.ConfigurationError, cxrgaze.reflacx.REFLACXError) as error:
+
+        print(f'ERROR: {error}', file = sys.stderr)
+
+        return 1
+
+    directory = pathlib.Path(os.path.join(settings.cxrgaze_cache_directory, cxrgaze.reflacx.FOLDER))
+    images = {reading.image: reading for reading in readings}
+    failures: collections.Counter[str] = collections.Counter()
+
+    directory.mkdir(parents = True, exist_ok = True)
+
+    with concurrent.futures.ProcessPoolExecutor() as executor:
+
+        futures = [executor.submit(cxrgaze.reflacx.resize, settings.cxrgaze_dataset_directory, directory, reading) for reading in images.values()]
+
+        for future in _track(concurrent.futures.as_completed(futures), 'Resizing images', total = len(futures)):
+
+            try: future.result()
+            except cxrgaze.reflacx.REFLACXError as error: failures[str(error)] += 1
+
+    print(f'{directory.name}: {len(images) - failures.total()} of {len(images)} images resized')
+
+    if not failures: return 0
+
+    for message, count in sorted(failures.items()): print(f'ERROR: {message}: {count}', file = sys.stderr)
+
+    return 1
+
 def _train(
     namespace: argparse.Namespace
 ) -> int:
@@ -278,7 +318,8 @@ def _train(
         members = [reading for reading in groups['train'] if reading.gaze]
         donors = _assign(namespace.arm, members, namespace.seed)
         fixations = {reading.reading: cxrgaze.fixations.read(settings.cxrgaze_dataset_directory, reading) for reading in _track(members, 'Reading fixations')}
-        images = {reading.reading: cxrgaze.reflacx.load(settings.cxrgaze_dataset_directory, reading) for reading in _track([*groups['train'], *groups['validation']], 'Reading images')}
+        cache = pathlib.Path(os.path.join(settings.cxrgaze_cache_directory, cxrgaze.reflacx.FOLDER))
+        images = {reading.reading: cxrgaze.reflacx.fetch(cache, reading) for reading in _track([*groups['train'], *groups['validation']], 'Reading images')}
 
     except (cxrgaze.configuration.ConfigurationError, cxrgaze.reflacx.REFLACXError, cxrgaze.split.SplitError, cxrgaze.donors.DonorError) as error:
 

@@ -1,4 +1,4 @@
-"""Readings of REFLACX and the MIMIC-CXR-JPG images they refer to."""
+"""Readings of REFLACX and the MIMIC-CXR-JPG images they refer to, resized once into the cache."""
 
 import csv
 import dataclasses
@@ -19,6 +19,9 @@ MAIN = 3
 ROOT = ('physionet.org', 'files', 'reflacx-xray-localization', '1.0.0')
 READINGS = 'main_data'
 IMAGES = ('physionet.org', 'files', 'mimic-cxr-jpg', '2.0.0', 'files')
+
+# Folder of the resized images, under the cache directory.
+FOLDER = 'reflacx'
 
 PARTITIONS = ('train', 'validate', 'test')
 
@@ -143,6 +146,58 @@ def load(
     if image.shape != (reading.height, reading.width): raise REFLACXError('A MIMIC-CXR-JPG file differs in size from the REFLACX metadata')
 
     return cxrgaze.geometry.resize(numpy.asarray(image, dtype = numpy.uint8))
+
+def resize(
+    dataset: pathlib.Path,
+    directory: pathlib.Path,
+    reading: Reading
+) -> None:
+
+    """Writes the image of a reading on the square grid as a PNG file.
+
+    PNG is lossless, so fetch returns exactly what load does. The file is
+    written under a temporary name first, so an interrupted run never leaves
+    a partial file under the final name.
+
+    Args:
+        dataset: Directory that holds the physionet.org download tree.
+        directory: Folder of the resized images (FOLDER under the cache directory).
+        reading: Reading whose image is wanted.
+
+    Raises:
+        REFLACXError: The JPG file is missing or unreadable, its size differs
+                      from the metadata, or the PNG file cannot be written.
+    """
+
+    target = pathlib.Path(os.path.join(directory, f'{reading.image}.png'))
+    draft = target.with_name(f'.{target.name}')
+
+    if not cv2.imwrite(str(draft), load(dataset, reading)): raise REFLACXError('A resized image cannot be written')
+
+    draft.replace(target)
+
+def fetch(
+    directory: pathlib.Path,
+    reading: Reading
+) -> numpy.typing.NDArray[numpy.uint8]:
+
+    """Reads the image of a reading as resize wrote it.
+
+    Args:
+        directory: Folder of the resized images (FOLDER under the cache directory).
+        reading: Reading whose image is wanted.
+
+    Returns:
+        The grayscale image on the square grid.
+
+    Raises:
+        REFLACXError: The PNG file is missing or unreadable, or it is not on the grid.
+    """
+
+    if (image := cv2.imread(os.path.join(directory, f'{reading.image}.png'), cv2.IMREAD_GRAYSCALE)) is None: raise REFLACXError('A resized image is missing or unreadable; run cxrgaze resize first')
+    if image.shape != (cxrgaze.geometry.SIZE, cxrgaze.geometry.SIZE): raise REFLACXError('A resized image is not on the grid; run cxrgaze resize again')
+
+    return numpy.asarray(image, dtype = numpy.uint8)
 
 def _parse(
     row: dict[str, str],
