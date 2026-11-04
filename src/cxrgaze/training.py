@@ -6,12 +6,12 @@ import math
 
 import numpy
 import numpy.typing
-import sklearn.metrics
 import torch
 import torchvision.transforms.v2
 import torchvision.tv_tensors
 
 import cxrgaze.alignment
+import cxrgaze.classification
 import cxrgaze.classifier
 import cxrgaze.geometry
 
@@ -134,7 +134,7 @@ def train(
 
             totals += [classification.item(), alignment.item()]
 
-        aurocs = auroc(validation.labels, predict(classifier, validation.images))
+        aurocs = cxrgaze.classification.auroc(validation.labels, predict(classifier, validation.images))
         macro = float(numpy.mean(aurocs))
 
         yield Epoch(classification = totals[0] / len(batches), alignment = totals[1] / len(batches), aurocs = aurocs, best = macro > best)
@@ -166,25 +166,6 @@ def predict(
         scores = [torch.sigmoid(classifier(cxrgaze.classifier.normalise(torch.from_numpy(images[start:start + BATCH]).unsqueeze(1).to(device)))[0]).cpu().numpy() for start in range(0, len(images), BATCH)]
 
     return numpy.concatenate(scores)
-
-def auroc(
-    labels: numpy.typing.NDArray[numpy.bool],
-    scores: numpy.typing.NDArray[numpy.float32]
-) -> tuple[float, ...]:
-
-    """Computes the AUROC of each primary disease.
-
-    Args:
-        labels: Whether each image is positive for each primary disease,
-                with shape (count, diseases).
-        scores: Score of each image for each primary disease, with the same shape.
-
-    Returns:
-        The AUROC of each primary disease, from scikit-learn's roc_auc_score;
-        NaN for a disease without both positives and negatives.
-    """
-
-    return tuple(float(sklearn.metrics.roc_auc_score(labels[:, column], scores[:, column])) for column in range(scores.shape[1]))
 
 def push(
     count: int,

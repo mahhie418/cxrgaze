@@ -22,6 +22,7 @@ import torch
 
 import cxrgaze.attributes
 import cxrgaze.boxes
+import cxrgaze.classification
 import cxrgaze.classifier
 import cxrgaze.cohort
 import cxrgaze.configuration
@@ -197,8 +198,8 @@ def _classify(
     classifier: cxrgaze.classifier.Classifier
 ) -> None:
 
-    padding = cxrgaze.training.auroc(labels, cxrgaze.training.predict(classifier, padded))
-    cropping = cxrgaze.training.auroc(labels, cxrgaze.training.predict(classifier, cropped))
+    padding = cxrgaze.classification.auroc(labels, cxrgaze.training.predict(classifier, padded))
+    cropping = cxrgaze.classification.auroc(labels, cxrgaze.training.predict(classifier, cropped))
 
     print()
 
@@ -565,7 +566,7 @@ def _trial(
     classifier: cxrgaze.classifier.Classifier
 ) -> None:
 
-    aurocs = {name: cxrgaze.training.auroc(labels, cxrgaze.training.predict(classifier, images)) for name, (labels, images) in samples.items()}
+    aurocs = {name: cxrgaze.classification.auroc(labels, cxrgaze.training.predict(classifier, images)) for name, (labels, images) in samples.items()}
 
     print()
 
