@@ -37,6 +37,31 @@ def test_explanations_batch_independence(
 
     assert numpy.allclose(cxrgaze.explanations.draw(classifier, images), whole, rtol = 1e-4, atol = 1e-4)
 
+def test_explanations_centre_map() -> None:
+
+    centre = cxrgaze.explanations.centre(size = 4)
+
+    assert centre.shape == (4, 4)
+    assert numpy.allclose(centre, centre[::-1, ::-1])
+    assert centre[1, 1] == centre.max()
+    assert centre[0, 0] == centre.min()
+
+def test_explanations_mask_coarsening() -> None:
+
+    masks = numpy.zeros((2, 224, 224), dtype = numpy.bool)
+    masks[0, 64:96, 96:128] = True
+    masks[1] = True
+
+    coarse = cxrgaze.explanations.coarsen(masks)
+
+    row, column = numpy.unravel_index(coarse[0].argmax(), (224, 224))
+
+    assert coarse.shape == (2, 224, 224)
+    assert 79 <= row <= 80
+    assert 111 <= column <= 112
+    assert not coarse[0, :32].any()
+    assert numpy.allclose(coarse[1], 1.0)
+
 def test_explanations_negative_evidence() -> None:
 
     torch.manual_seed(0)

@@ -88,6 +88,14 @@ def test_priors_lesion_absence() -> None:
 
     assert not any(prior.any() for prior in priors.values())
 
+def test_priors_lesion_certainty() -> None:
+
+    readings = [reading('xxx1', 5), reading('xxx2', 3)]
+    ellipses = {'xxx1': [ellipse(0, 0, 2, 4)], 'xxx2': [ellipse(0, 0, 4, 4)]}
+    priors = cxrgaze.priors.lesion(readings, ellipses, certainty = 4, size = 4)
+
+    assert numpy.allclose(priors['Atelectasis'], numpy.array(NARROW) / 8)
+
 def test_priors_box_mean() -> None:
 
     images = [image('xxx1', 'Atelectasis'), image('xxx2')]

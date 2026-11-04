@@ -335,3 +335,80 @@ class TestTerminalCommandCheck:
 
         assert output.out == ''
         assert 'CXRGAZE_DATASET_DIRECTORY is required' in output.err
+
+class TestTerminalCommandEvaluate:
+
+    def test_checkpoints(
+        self,
+        dataset: pathlib.Path,
+        tmp_path: pathlib.Path,
+        monkeypatch: pytest.MonkeyPatch,
+        capsys: pytest.CaptureFixture[str]
+    ) -> None:
+
+        monkeypatch.chdir(tmp_path)
+        monkeypatch.setenv('CXRGAZE_DATASET_DIRECTORY', str(dataset))
+        monkeypatch.setenv('CXRGAZE_COHORT_DIRECTORY', str(tmp_path))
+        monkeypatch.setenv('CXRGAZE_CACHE_DIRECTORY', str(tmp_path))
+        monkeypatch.setenv('CXRGAZE_OUTPUT_DIRECTORY', str(tmp_path))
+
+        assert cxrgaze.terminal.main(['evaluate', 'validation']) == 1
+
+        output = capsys.readouterr()
+
+        assert output.out == ''
+        assert output.err == 'ERROR: Checkpoints of the main runs are missing: 100\n'
+
+    def test_thresholds(
+        self,
+        dataset: pathlib.Path,
+        tmp_path: pathlib.Path,
+        monkeypatch: pytest.MonkeyPatch,
+        capsys: pytest.CaptureFixture[str]
+    ) -> None:
+
+        monkeypatch.chdir(tmp_path)
+        monkeypatch.setenv('CXRGAZE_DATASET_DIRECTORY', str(dataset))
+        monkeypatch.setenv('CXRGAZE_COHORT_DIRECTORY', str(tmp_path))
+        monkeypatch.setenv('CXRGAZE_CACHE_DIRECTORY', str(tmp_path))
+        monkeypatch.setenv('CXRGAZE_OUTPUT_DIRECTORY', str(tmp_path))
+
+        assert cxrgaze.terminal.main(['evaluate', 'test']) == 1
+
+        output = capsys.readouterr()
+
+        assert output.out == ''
+        assert output.err == 'ERROR: thresholds.json of the validation is missing; run cxrgaze evaluate validation first\n'
+
+    def test_repetition(
+        self,
+        dataset: pathlib.Path,
+        tmp_path: pathlib.Path,
+        monkeypatch: pytest.MonkeyPatch,
+        capsys: pytest.CaptureFixture[str]
+    ) -> None:
+
+        pathlib.Path(os.path.join(tmp_path, 'evaluation', 'external')).mkdir(parents = True)
+
+        monkeypatch.chdir(tmp_path)
+        monkeypatch.setenv('CXRGAZE_DATASET_DIRECTORY', str(dataset))
+        monkeypatch.setenv('CXRGAZE_COHORT_DIRECTORY', str(tmp_path))
+        monkeypatch.setenv('CXRGAZE_CACHE_DIRECTORY', str(tmp_path))
+        monkeypatch.setenv('CXRGAZE_OUTPUT_DIRECTORY', str(tmp_path))
+
+        assert cxrgaze.terminal.main(['evaluate', 'external']) == 1
+
+        output = capsys.readouterr()
+
+        assert output.out == ''
+        assert output.err == 'ERROR: evaluation/external exists, and each test set is evaluated once\n'
+
+    def test_target(
+        self,
+        capsys: pytest.CaptureFixture[str]
+    ) -> None:
+
+        with pytest.raises(SystemExit) as exception: cxrgaze.terminal.main(['evaluate'])
+
+        assert exception.value.code == 2
+        assert 'the following arguments are required: target' in capsys.readouterr().err

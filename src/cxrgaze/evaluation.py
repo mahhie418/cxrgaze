@@ -1,0 +1,165 @@
+"""Images and positive pairs of an evaluation set, the lesion priors that score them, and the averages of their scores."""
+
+import collections.abc
+import dataclasses
+
+import numpy
+import numpy.typing
+
+import cxrgaze.labels
+import cxrgaze.localisation
+
+class EvaluationError(Exception):
+
+    """Raised when an evaluation cannot run: a checkpoint or the validation thresholds are missing, or a test set was evaluated before."""
+
+@dataclasses.dataclass(frozen = True, kw_only = True, slots = True)
+class Sample:
+
+    """One image of an evaluation set.
+
+    Attributes:
+        sample: REFLACX reading or VinDr-CXR image identifier.
+        patient: Patient identifier; the image identifier for VinDr-CXR, which has none.
+        labels: Whether each primary disease is present, in the order of cxrgaze.labels.DISEASES.
+    """
+
+    sample: str
+    patient: str
+    labels: tuple[bool, ...]
+
+@dataclasses.dataclass(frozen = True, kw_only = True, slots = True)
+class Pair:
+
+    """One image of an evaluation set and one primary disease present in it.
+
+    Attributes:
+        sample: Index of the image among the samples of the set.
+        disease: Primary disease.
+        certainty: Smallest REFLACX certainty of the label and of the mask's
+                   ellipses; None for VinDr-CXR, which has no certainty.
+        mask: Reference mask on the square grid.
+        region: Pixels of the grid on the image (cxrgaze.geometry.region).
+        priors: Lesion priors of the disease by name (see weigh).
+        frequency: Pixel frequency of the disease's masks.
+    """
+
+    sample: int
+    disease: str
+    certainty: int | None
+    mask: numpy.typing.NDArray[numpy.bool]
+    region: numpy.typing.NDArray[numpy.bool]
+    priors: dict[str, numpy.typing.NDArray[numpy.float64]]
+    frequency: numpy.typing.NDArray[numpy.float64]
+
+@dataclasses.dataclass(frozen = True, kw_only = True, slots = True)
+class Lesions:
+
+    """Lesion priors of the primary diseases, drawn from the training data.
+
+    Attributes:
+        means: Mean normalised masks (cxrgaze.priors.lesion) by smallest REFLACX certainty.
+        frequencies: Pixel frequencies (cxrgaze.priors.lesion without
+                     normalisation) by smallest REFLACX certainty.
+        alternatives: Further mean normalised masks by name, used at the
+                      primary certainty only, such as one from the training
+                      readings of PA images.
+    """
+
+    means: dict[int, dict[str, numpy.typing.NDArray[numpy.float64]]]
+    frequencies: dict[int, dict[str, numpy.typing.NDArray[numpy.float64]]]
+    alternatives: dict[str, dict[str, numpy.typing.NDArray[numpy.float64]]]
+
+def weigh(
+    lesions: Lesions,
+    disease: str,
+    certainty: int | None
+) -> tuple[dict[str, numpy.typing.NDArray[numpy.float64]], numpy.typing.NDArray[numpy.float64]]:
+
+    """Picks the lesion priors that score a pair.
+
+    Args:
+        lesions: Lesion priors of the primary diseases.
+        disease: Primary disease of the pair.
+        certainty: Certainty of the pair; None for VinDr-CXR, which takes the
+                   priors of the primary certainty.
+
+    Returns:
+        The priors by name, auc for the mean normalised mask at the pair's
+        certainty and the alternatives at the primary certainty, and the pixel
+        frequency at the pair's certainty.
+    """
+
+    level = cxrgaze.labels.THRESHOLD if certainty is None else certainty
+    priors = {'auc': lesions.means[level][disease]}
+
+    if level == cxrgaze.labels.THRESHOLD: priors |= {name: prior[disease] for name, prior in lesions.alternatives.items()}
+
+    return priors, lesions.frequencies[level][disease]
+
+def measure(
+    pairs: collections.abc.Sequence[Pair],
+    explanations: numpy.typing.NDArray[numpy.floating]
+) -> list[dict[str, float]]:
+
+    """Scores one map of each pair with cxrgaze.localisation.score.
+
+    Args:
+        pairs: Pairs to score, such as a chunk that a process pool sends to a
+               worker; pairs that share a disease share their priors, which then
+               travel once.
+        explanations: Map of each pair, with shape (pairs, size, size).
+
+    Returns:
+        The scores of each pair.
+    """
+
+    return [cxrgaze.localisation.score(explanation, pair.mask, pair.region, pair.priors, pair.frequency) for pair, explanation in zip(pairs, explanations, strict = True)]
+
+def average(
+    pairs: collections.abc.Sequence[Pair],
+    scores: collections.abc.Sequence[collections.abc.Mapping[str, float]],
+    certainty: int | None
+) -> dict[str, dict[str, float]]:
+
+    """Averages the scores of one map source over the pairs of each primary disease.
+
+    Args:
+        pairs: Pairs of the evaluation set.
+        scores: Scores of each pair (see measure).
+        certainty: Certainty of the pairs to average.
+
+    Returns:
+        The mean of each score by disease; a disease without pairs is left out.
+    """
+
+    groups = {label: [index for index, pair in enumerate(pairs) if pair.disease == label and pair.certainty == certainty] for label in cxrgaze.labels.DISEASES}
+
+    return {label: {name: float(numpy.mean([scores[index][name] for index in indices])) for name in scores[indices[0]]} for label, indices in groups.items() if indices}
+
+def choose(
+    pairs: collections.abc.Sequence[Pair],
+    sources: collections.abc.Iterable[collections.abc.Sequence[collections.abc.Mapping[str, float]]],
+    certainty: int | None
+) -> dict[str, float]:
+
+    """Chooses the IoU threshold of each primary disease.
+
+    As in CheXlocalize (Saporta et al., Nat Mach Intell 2022), the threshold
+    is the one of cxrgaze.localisation.THRESHOLDS with the largest mean IoU
+    over the pairs of the disease, here pooled over the map sources given.
+    Among equal means the lowest threshold wins.
+
+    Args:
+        pairs: Pairs of the evaluation set.
+        sources: Scores of each pair (see measure) for each map source.
+        certainty: Certainty of the pairs to pool.
+
+    Returns:
+        The threshold by disease, for the diseases with pairs.
+    """
+
+    means = [average(pairs, source, certainty) for source in sources]
+    pooled = {label: [numpy.mean([mean[label][f'iou {threshold:g}'] for mean in means]) for threshold in cxrgaze.localisation.THRESHOLDS] for label in means[0]}
+
+    return {label: cxrgaze.localisation.THRESHOLDS[int(numpy.argmax(values))] for label, values in pooled.items()}

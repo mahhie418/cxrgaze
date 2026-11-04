@@ -18,6 +18,7 @@ def lesion(
     ellipses: collections.abc.Mapping[str, collections.abc.Sequence[cxrgaze.ellipses.Ellipse]],
     *,
     normalise: bool = True,
+    certainty: int = cxrgaze.labels.THRESHOLD,
     size: int = cxrgaze.geometry.SIZE
 ) -> dict[str, numpy.typing.NDArray[numpy.float64]]:
 
@@ -33,6 +34,8 @@ def lesion(
         readings: Readings to draw from, such as those of the training split.
         ellipses: Ellipses by reading identifier.
         normalise: Whether each mask is scaled to sum to 1 before the mean.
+        certainty: Smallest certainty of a positive reading and of the
+                   ellipses of its mask.
         size: Side of the grid in pixels.
 
     Returns:
@@ -46,9 +49,9 @@ def lesion(
 
         for label in cxrgaze.labels.DISEASES:
 
-            if (reading.certainties[label] or 0) < cxrgaze.labels.THRESHOLD: continue
+            if (reading.certainties[label] or 0) < certainty: continue
 
-            mask = cxrgaze.ellipses.draw(ellipses[reading.reading], label, reading, size = size).astype(numpy.float64)
+            mask = cxrgaze.ellipses.draw(ellipses[reading.reading], label, reading, certainty = certainty, size = size).astype(numpy.float64)
             totals[label] += _scale(mask) if normalise else mask
 
     return {label: _scale(total) for label, total in totals.items()}

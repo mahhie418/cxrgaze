@@ -1,5 +1,7 @@
 """Localisation scores of explanation maps against reference masks."""
 
+import collections.abc
+
 import numpy
 import numpy.typing
 import sklearn.metrics
@@ -106,3 +108,36 @@ def hit(
     peaks = region & (explanation >= explanation[region].max())
 
     return float((peaks & mask).sum() / peaks.sum())
+
+def score(
+    explanation: numpy.typing.NDArray[numpy.floating],
+    mask: numpy.typing.NDArray[numpy.bool],
+    region: numpy.typing.NDArray[numpy.bool],
+    priors: collections.abc.Mapping[str, numpy.typing.NDArray[numpy.float64]],
+    frequency: numpy.typing.NDArray[numpy.float64]
+) -> dict[str, float]:
+
+    """Scores an explanation map against a reference mask with every localisation metric.
+
+    Args:
+        explanation: Map on the square grid, with rows first.
+        mask: Reference mask on the same grid, inside the region and with at least one pixel.
+        region: Pixels of the grid on the image (cxrgaze.geometry.region).
+        priors: Lesion priors by name, each giving a lesion-prior-weighted AUC.
+        frequency: Pixel frequency of the disease's masks (cxrgaze.priors.lesion
+                   without normalisation), which weights the negatives outside
+                   the mask.
+
+    Returns:
+        The scores by name: the AUC with each prior, outside for the AUC with
+        the frequency outside the mask, plain for the plain pixel AUC, iou and
+        the threshold for the IoU at each of THRESHOLDS, and hit.
+    """
+
+    return {
+        **{name: auc(explanation, mask, prior) for name, prior in priors.items()},
+        'outside': auc(explanation, mask, frequency * ~mask),
+        'plain': auc(explanation, mask, (region & ~mask).astype(numpy.float64)),
+        **{f'iou {threshold:g}': iou(explanation, mask, region, threshold) for threshold in THRESHOLDS},
+        'hit': hit(explanation, mask, region)
+    }

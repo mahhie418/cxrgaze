@@ -134,6 +134,24 @@ def test_localisation_hit_share(
 
     assert cxrgaze.localisation.hit(numpy.array(explanation), mask, region) == pytest.approx(expected)
 
+def test_localisation_all_scores() -> None:
+
+    readings, ellipses = lesions()
+    prior = cxrgaze.priors.lesion(readings, ellipses, size = 16)['Atelectasis']
+    frequency = cxrgaze.priors.lesion(readings, ellipses, normalise = False, size = 16)['Atelectasis']
+    mask = cxrgaze.ellipses.draw(ellipses[readings[0].reading], 'Atelectasis', readings[0], size = 16)
+    region = numpy.ones((16, 16), dtype = numpy.bool)
+    explanation = numpy.random.default_rng(0).random((16, 16))
+
+    scores = cxrgaze.localisation.score(explanation, mask, region, {'auc': prior}, frequency)
+
+    assert list(scores) == ['auc', 'outside', 'plain', 'iou 0.2', 'iou 0.3', 'iou 0.4', 'iou 0.5', 'iou 0.6', 'iou 0.7', 'hit']
+    assert scores['auc'] == cxrgaze.localisation.auc(explanation, mask, prior)
+    assert scores['outside'] == cxrgaze.localisation.auc(explanation, mask, frequency * ~mask)
+    assert scores['plain'] == cxrgaze.localisation.auc(explanation, mask, (~mask).astype(numpy.float64))
+    assert scores['iou 0.5'] == cxrgaze.localisation.iou(explanation, mask, region, 0.5)
+    assert scores['hit'] == cxrgaze.localisation.hit(explanation, mask, region)
+
 def test_localisation_correct_map() -> None:
 
     readings, ellipses = lesions()
