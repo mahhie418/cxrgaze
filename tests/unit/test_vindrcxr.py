@@ -116,6 +116,84 @@ def test_vindrcxr_conversion_missing(
 
     with pytest.raises(cxrgaze.vindrcxr.VinDrCXRError, match = r'conversions\.csv lacks images, so run the convert command first: 1'): cxrgaze.vindrcxr.describe(dataset, conversions)
 
+def test_vindrcxr_image_loading(
+    tmp_path: pathlib.Path
+) -> None:
+
+    image = cxrgaze.vindrcxr.Image(image = 'xxx3', split = 'test', width = 20, height = 30, labels = {})
+
+    folder = pathlib.Path(os.path.join(tmp_path, 'test'))
+    folder.mkdir()
+
+    cv2.imwrite(os.path.join(folder, 'xxx3.jpg'), numpy.full((30, 20), 255, dtype = numpy.uint8))
+
+    pixels = cxrgaze.vindrcxr.load(tmp_path, image)
+
+    assert pixels.shape == (224, 224)
+    assert pixels[112, 112] == 255
+    assert not pixels[:, :30].any()
+
+def test_vindrcxr_image_cropping(
+    tmp_path: pathlib.Path
+) -> None:
+
+    image = cxrgaze.vindrcxr.Image(image = 'xxx3', split = 'test', width = 20, height = 30, labels = {})
+
+    folder = pathlib.Path(os.path.join(tmp_path, 'test'))
+    folder.mkdir()
+
+    cv2.imwrite(os.path.join(folder, 'xxx3.jpg'), numpy.full((30, 20), 255, dtype = numpy.uint8))
+
+    pixels = cxrgaze.vindrcxr.load(tmp_path, image, crop = True)
+
+    assert pixels.shape == (224, 224)
+    assert pixels.min() == 255
+
+def test_vindrcxr_image_invalid(
+    tmp_path: pathlib.Path
+) -> None:
+
+    image = cxrgaze.vindrcxr.Image(image = 'xxx3', split = 'test', width = 20, height = 30, labels = {})
+
+    folder = pathlib.Path(os.path.join(tmp_path, 'test'))
+    folder.mkdir()
+
+    with pytest.raises(cxrgaze.vindrcxr.VinDrCXRError, match = 'run cxrgaze convert first'): cxrgaze.vindrcxr.load(tmp_path, image)
+
+    cv2.imwrite(os.path.join(folder, 'xxx3.jpg'), numpy.zeros((20, 20), dtype = numpy.uint8))
+
+    with pytest.raises(cxrgaze.vindrcxr.VinDrCXRError, match = r'differs in size from conversions\.csv'): cxrgaze.vindrcxr.load(tmp_path, image)
+
+def test_vindrcxr_image_resizing(
+    tmp_path: pathlib.Path
+) -> None:
+
+    image = cxrgaze.vindrcxr.Image(image = 'xxx3', split = 'test', width = 20, height = 30, labels = {})
+
+    folder = pathlib.Path(os.path.join(tmp_path, 'test'))
+    folder.mkdir()
+
+    cv2.imwrite(os.path.join(folder, 'xxx3.jpg'), numpy.arange(600, dtype = numpy.uint8).reshape(30, 20))
+    cxrgaze.vindrcxr.resize(tmp_path, image)
+
+    assert sorted(path.name for path in folder.iterdir()) == ['xxx3.jpg', 'xxx3.png']
+    assert numpy.array_equal(cxrgaze.vindrcxr.fetch(tmp_path, image), cxrgaze.vindrcxr.load(tmp_path, image))
+
+def test_vindrcxr_cache_invalid(
+    tmp_path: pathlib.Path
+) -> None:
+
+    image = cxrgaze.vindrcxr.Image(image = 'xxx3', split = 'test', width = 20, height = 30, labels = {})
+
+    folder = pathlib.Path(os.path.join(tmp_path, 'test'))
+    folder.mkdir()
+
+    with pytest.raises(cxrgaze.vindrcxr.VinDrCXRError, match = 'run cxrgaze resize first'): cxrgaze.vindrcxr.fetch(tmp_path, image)
+
+    cv2.imwrite(os.path.join(folder, 'xxx3.png'), numpy.zeros((20, 20), dtype = numpy.uint8))
+
+    with pytest.raises(cxrgaze.vindrcxr.VinDrCXRError, match = 'not on the grid'): cxrgaze.vindrcxr.fetch(tmp_path, image)
+
 @pytest.mark.parametrize(('value', 'message'), CELLS)
 def test_vindrcxr_cell_invalid(
     value: str | None,

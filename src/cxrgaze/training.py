@@ -6,13 +6,14 @@ import math
 
 import numpy
 import numpy.typing
-import sklearn.metrics
 import torch
 import torchvision.transforms.v2
 import torchvision.tv_tensors
 
 import cxrgaze.alignment
+import cxrgaze.classification
 import cxrgaze.classifier
+import cxrgaze.geometry
 
 # The arms of the experiment: the gaze target of each training image is its own reading's gaze,
 # another patient's, another patient's with the nearest pattern of diseases, the mean over
@@ -133,24 +134,63 @@ def train(
 
             totals += [classification.item(), alignment.item()]
 
-        scores = _predict(classifier, validation, device)
-        aurocs = tuple(float(sklearn.metrics.roc_auc_score(validation.labels[:, column], scores[:, column])) for column in range(scores.shape[1]))
+        aurocs = cxrgaze.classification.auroc(validation.labels, predict(classifier, validation.images))
         macro = float(numpy.mean(aurocs))
 
         yield Epoch(classification = totals[0] / len(batches), alignment = totals[1] / len(batches), aurocs = aurocs, best = macro > best)
 
         best = max(best, macro)
 
-def _predict(
+def predict(
     classifier: cxrgaze.classifier.Classifier,
-    samples: Samples,
-    device: torch.device
+    images: numpy.typing.NDArray[numpy.uint8]
 ) -> numpy.typing.NDArray[numpy.float32]:
+
+    """Computes the probability of each primary disease in each image.
+
+    Args:
+        classifier: Classifier, on the device to run on.
+        images: 8-bit images on the square grid, with shape (count, size, size).
+
+    Returns:
+        The probabilities, with shape (count, diseases), with the diseases in
+        the order of cxrgaze.labels.DISEASES.
+    """
+
+    device = next(classifier.parameters()).device
 
     classifier.eval()
 
     with torch.no_grad():
 
-        scores = [torch.sigmoid(classifier(cxrgaze.classifier.normalise(torch.from_numpy(samples.images[start:start + BATCH]).unsqueeze(1).to(device)))[0]).cpu().numpy() for start in range(0, len(samples.images), BATCH)]
+        scores = [torch.sigmoid(classifier(cxrgaze.classifier.normalise(torch.from_numpy(images[start:start + BATCH]).unsqueeze(1).to(device)))[0]).cpu().numpy() for start in range(0, len(images), BATCH)]
 
     return numpy.concatenate(scores)
+
+def push(
+    count: int,
+    *,
+    size: int = cxrgaze.geometry.SIZE
+) -> numpy.typing.NDArray[numpy.bool]:
+
+    """Marks the grid pixels that draws of the augmentation push out of the frame.
+
+    Each draw of AUGMENTATION moves the centre of every grid pixel as it moves
+    key points, and a pixel leaves the frame, with the image and the heatmap
+    there, when its centre lands off the grid. The draws come from PyTorch's
+    global generator, which the caller seeds.
+
+    Args:
+        count: Number of draws.
+        size: Side of the grid in pixels.
+
+    Returns:
+        Whether each pixel leaves the frame in each draw, with shape (count, size, size).
+    """
+
+    centres = torch.arange(size, dtype = torch.float64) + 0.5
+    rows, columns = torch.meshgrid(centres, centres, indexing = 'ij')
+    points = torchvision.tv_tensors.KeyPoints(torch.stack([columns, rows], dim = -1), canvas_size = (size, size))  # ty: ignore[no-matching-overload]  # pyright: ignore[reportCallIssue]
+    moves = [AUGMENTATION(points) for _ in range(count)]
+
+    return numpy.stack([((move < 0) | (move >= size)).any(dim = -1).numpy() for move in moves])

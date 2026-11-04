@@ -126,7 +126,9 @@ def locate(
 
 def load(
     dataset: pathlib.Path,
-    reading: Reading
+    reading: Reading,
+    *,
+    crop: bool = False
 ) -> numpy.typing.NDArray[numpy.uint8]:
 
     """Reads the image of a reading onto the square grid.
@@ -134,9 +136,11 @@ def load(
     Args:
         dataset: Directory that holds the physionet.org download tree.
         reading: Reading whose image is wanted.
+        crop: Whether to crop the image to its centred square instead of padding it.
 
     Returns:
-        The grayscale image, padded and resized by cxrgaze.geometry.resize.
+        The grayscale image, padded and resized by cxrgaze.geometry.resize,
+        or cropped and resized by cxrgaze.geometry.crop.
 
     Raises:
         REFLACXError: The JPG file is missing or unreadable, or its size differs from the metadata.
@@ -145,7 +149,7 @@ def load(
     if (image := cv2.imread(str(locate(dataset, reading)), cv2.IMREAD_GRAYSCALE)) is None: raise REFLACXError('A MIMIC-CXR-JPG file is missing or unreadable')
     if image.shape != (reading.height, reading.width): raise REFLACXError('A MIMIC-CXR-JPG file differs in size from the REFLACX metadata')
 
-    return cxrgaze.geometry.resize(numpy.asarray(image, dtype = numpy.uint8))
+    return (cxrgaze.geometry.crop if crop else cxrgaze.geometry.resize)(numpy.asarray(image, dtype = numpy.uint8))
 
 def resize(
     dataset: pathlib.Path,

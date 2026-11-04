@@ -13,6 +13,18 @@ WEIGHTS = 'densenet121-res224-chex'
 # TorchXRayVision scales 8-bit images linearly to -1024 to 1024 (torchxrayvision.utils.normalize).
 RANGE = 1024
 
+# Outputs of the chex weights' own head behind each primary disease, through CheXpert's labels.
+# The head has no output for Pleural Other, so Effusion stands in for the pleural abnormality.
+# Every TorchXRayVision DenseNet head lists its outputs in the order of default_pathologies.
+PATHOLOGIES = {
+    'Atelectasis': 'Atelectasis',
+    'Consolidation': 'Consolidation',
+    'Enlarged cardiac silhouette': 'Cardiomegaly',
+    'Lung nodule or mass': 'Lung Lesion',
+    'Pleural abnormality': 'Effusion',
+    'Pneumothorax': 'Pneumothorax'
+}
+
 class Classifier(torch.nn.Module):
 
     """DenseNet-121 of TorchXRayVision with a linear head on the primary diseases.
@@ -30,7 +42,8 @@ class Classifier(torch.nn.Module):
     def __init__(
         self,
         *,
-        weights: str | None = WEIGHTS
+        weights: str | None = WEIGHTS,
+        pretrained: bool = False
     ) -> None:
 
         """Builds the network and loads the pretrained weights.
@@ -38,6 +51,10 @@ class Classifier(torch.nn.Module):
         Args:
             weights: Name of the TorchXRayVision weights, downloaded on first use;
                      None for random initialisation.
+            pretrained: Whether the head takes the rows of the network's own
+                        head for the outputs in PATHOLOGIES, which makes the
+                        classifier the off-the-shelf model, rather than
+                        PyTorch's default initialisation.
         """
 
         super().__init__()
@@ -46,6 +63,15 @@ class Classifier(torch.nn.Module):
 
         self.features = network.features
         self.head = torch.nn.Linear(network.classifier.in_features, len(cxrgaze.labels.DISEASES))
+
+        if pretrained:
+
+            rows = [torchxrayvision.datasets.default_pathologies.index(PATHOLOGIES[label]) for label in cxrgaze.labels.DISEASES]
+
+            with torch.no_grad():
+
+                self.head.weight.copy_(network.classifier.weight[rows])
+                self.head.bias.copy_(network.classifier.bias[rows])
 
     @typing.override
     def forward(  # ty: ignore[invalid-mutable-override]

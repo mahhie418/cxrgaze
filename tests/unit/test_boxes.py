@@ -46,6 +46,15 @@ def test_boxes_reader_identifiers(
     assert [item.reader for item in boxes['xxx1']] == ['R1', 'R1', 'R2', 'R2']
     assert boxes['xxx1'][1].labels == {'Pleural abnormality'}
 
+def test_boxes_reader_groups(
+    dataset: pathlib.Path
+) -> None:
+
+    boxes = cxrgaze.boxes.read(dataset, 'train')['xxx1']
+    groups = cxrgaze.boxes.group(boxes)
+
+    assert groups == {'R1': boxes[:2], 'R2': boxes[2:]}
+
 def test_boxes_file_missing(
     dataset: pathlib.Path
 ) -> None:

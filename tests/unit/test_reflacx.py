@@ -76,6 +76,19 @@ def test_reflacx_image_loading(
     assert image[112, 112] == 255
     assert not image[:, :30].any()
 
+def test_reflacx_image_cropping(
+    dataset: pathlib.Path
+) -> None:
+
+    reading = cxrgaze.reflacx.read(dataset)[2]
+
+    cv2.imwrite(str(cxrgaze.reflacx.locate(dataset, reading)), numpy.full((30, 20), 255, dtype = numpy.uint8))
+
+    image = cxrgaze.reflacx.load(dataset, reading, crop = True)
+
+    assert image.shape == (224, 224)
+    assert image.min() == 255
+
 def test_reflacx_image_invalid(
     dataset: pathlib.Path
 ) -> None:

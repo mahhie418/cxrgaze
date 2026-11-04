@@ -1,4 +1,4 @@
-"""Images of VinDr-CXR, their conversion from DICOM to JPG and their primary disease labels."""
+"""Images of VinDr-CXR, their conversion from DICOM to JPG, resized once into the cache, and their primary disease labels."""
 
 import collections
 import collections.abc
@@ -12,6 +12,8 @@ import cv2
 import numpy
 import numpy.typing
 import pydicom
+
+import cxrgaze.geometry
 
 ROOT = ('physionet.org', 'files', 'vindr-cxr', '1.0.0')
 ANNOTATIONS = 'annotations'
@@ -329,6 +331,83 @@ def write(
     draft.replace(path)
 
     return path
+
+def load(
+    directory: pathlib.Path,
+    image: Image,
+    *,
+    crop: bool = False
+) -> numpy.typing.NDArray[numpy.uint8]:
+
+    """Reads the JPG of an image onto the square grid.
+
+    Args:
+        directory: Folder of the JPGs (FOLDER under the cache directory).
+        image: Image whose JPG is wanted.
+        crop: Whether to crop the image to its centred square instead of padding it.
+
+    Returns:
+        The grayscale image, padded and resized by cxrgaze.geometry.resize,
+        or cropped and resized by cxrgaze.geometry.crop.
+
+    Raises:
+        VinDrCXRError: The JPG file is missing or unreadable, or its size differs from its conversion.
+    """
+
+    if (pixels := cv2.imread(os.path.join(directory, image.split, f'{image.image}.jpg'), cv2.IMREAD_GRAYSCALE)) is None: raise VinDrCXRError('A VinDr-CXR JPG file is missing or unreadable; run cxrgaze convert first')
+    if pixels.shape != (image.height, image.width): raise VinDrCXRError(f'A VinDr-CXR JPG file differs in size from {RECORD}')
+
+    return (cxrgaze.geometry.crop if crop else cxrgaze.geometry.resize)(numpy.asarray(pixels, dtype = numpy.uint8))
+
+def resize(
+    directory: pathlib.Path,
+    image: Image
+) -> None:
+
+    """Writes the JPG of an image on the square grid as a PNG file next to it.
+
+    PNG is lossless, so fetch returns exactly what load does. The file is
+    written under a temporary name first, so an interrupted run never leaves
+    a partial file under the final name.
+
+    Args:
+        directory: Folder of the JPGs (FOLDER under the cache directory).
+        image: Image whose JPG is wanted.
+
+    Raises:
+        VinDrCXRError: The JPG file is missing or unreadable, its size differs
+                       from its conversion, or the PNG file cannot be written.
+    """
+
+    target = pathlib.Path(os.path.join(directory, image.split, f'{image.image}.png'))
+    draft = target.with_name(f'.{target.name}')
+
+    if not cv2.imwrite(str(draft), load(directory, image)): raise VinDrCXRError('A resized VinDr-CXR image cannot be written')
+
+    draft.replace(target)
+
+def fetch(
+    directory: pathlib.Path,
+    image: Image
+) -> numpy.typing.NDArray[numpy.uint8]:
+
+    """Reads an image as resize wrote it.
+
+    Args:
+        directory: Folder of the JPGs (FOLDER under the cache directory).
+        image: Image whose PNG file is wanted.
+
+    Returns:
+        The grayscale image on the square grid.
+
+    Raises:
+        VinDrCXRError: The PNG file is missing or unreadable, or it is not on the grid.
+    """
+
+    if (pixels := cv2.imread(os.path.join(directory, image.split, f'{image.image}.png'), cv2.IMREAD_GRAYSCALE)) is None: raise VinDrCXRError('A resized VinDr-CXR image is missing or unreadable; run cxrgaze resize first')
+    if pixels.shape != (cxrgaze.geometry.SIZE, cxrgaze.geometry.SIZE): raise VinDrCXRError('A resized VinDr-CXR image is not on the grid; run cxrgaze resize again')
+
+    return numpy.asarray(pixels, dtype = numpy.uint8)
 
 def _count(
     dataset: pathlib.Path,

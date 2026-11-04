@@ -10,6 +10,12 @@ import cxrgaze.reflacx
 import cxrgaze.terminal
 import cxrgaze.vindrcxr
 
+ARGUMENTS = [
+    ['--arm', 'free', '--weight', '1'],
+    ['--arm', 'paired'],
+    ['--arm', 'averaged']
+]
+
 def test_terminal_version_option(
     capsys: pytest.CaptureFixture[str]
 ) -> None:
@@ -68,7 +74,7 @@ class TestTerminalCommandCohort:
         assert 'Enlarged cardiac silhouette positives (2 or more of 3 readers in train): train 1, test 0\n' in output.out
         assert 'Pleural abnormality positives (2 or more of 3 readers in train): train 1, test 1\n' in output.out
         assert '\n\nboxes: 3 in 1 test images, masks: 2 (test positives), empty: 0\n\n' in output.out
-        assert '\n\nAtelectasis lesion prior: 3 train readings, centre (103.0, 80.6)\nConsolidation lesion prior: 0 train readings\n' in output.out
+        assert '\n\nAtelectasis lesion prior: 3 train readings, centre (97.1, 74.7)\nConsolidation lesion prior: 0 train readings\n' in output.out
         assert '\n\nAtelectasis lesion prior (VinDr-CXR boxes): 0 train images\n' in output.out
         assert 'Enlarged cardiac silhouette lesion prior (VinDr-CXR boxes): 1 train images, centre (112.0, 74.5)\n' in output.out
         assert 'Pleural abnormality gaze prior: 1 train readings, centre (102.8, 121.7)\n' in output.out
@@ -190,15 +196,46 @@ class TestTerminalCommandResize:
         monkeypatch.setenv('CXRGAZE_CACHE_DIRECTORY', str(tmp_path))
         monkeypatch.setenv('CXRGAZE_OUTPUT_DIRECTORY', str(tmp_path))
 
+        assert cxrgaze.terminal.main(['convert']) == 0
+
+        capsys.readouterr()
+
         assert cxrgaze.terminal.main(['resize']) == 0
 
         output = capsys.readouterr()
 
-        assert output.out == 'reflacx: 7 of 7 images resized\n'
+        assert output.out == 'reflacx: 7 of 7 images resized\nvindr-cxr: 3 of 3 images resized\n'
         assert output.err == ''
         assert len(list(pathlib.Path(os.path.join(tmp_path, 'reflacx')).glob('*.png'))) == 7
+        assert len(list(pathlib.Path(os.path.join(tmp_path, 'vindr-cxr')).glob('*/*.png'))) == 3
 
     def test_failure(
+        self,
+        dataset: pathlib.Path,
+        tmp_path: pathlib.Path,
+        monkeypatch: pytest.MonkeyPatch,
+        capsys: pytest.CaptureFixture[str]
+    ) -> None:
+
+        monkeypatch.chdir(tmp_path)
+        monkeypatch.setenv('CXRGAZE_DATASET_DIRECTORY', str(dataset))
+        monkeypatch.setenv('CXRGAZE_COHORT_DIRECTORY', str(tmp_path))
+        monkeypatch.setenv('CXRGAZE_CACHE_DIRECTORY', str(tmp_path))
+        monkeypatch.setenv('CXRGAZE_OUTPUT_DIRECTORY', str(tmp_path))
+
+        assert cxrgaze.terminal.main(['convert']) == 0
+
+        pathlib.Path(os.path.join(tmp_path, 'vindr-cxr', 'train', 'xxx1.jpg')).unlink()
+        capsys.readouterr()
+
+        assert cxrgaze.terminal.main(['resize']) == 1
+
+        output = capsys.readouterr()
+
+        assert output.out == 'reflacx: 0 of 7 images resized\nvindr-cxr: 2 of 3 images resized\n'
+        assert output.err == 'ERROR: A MIMIC-CXR-JPG file is missing or unreadable: 7\nERROR: A VinDr-CXR JPG file is missing or unreadable; run cxrgaze convert first: 1\n'
+
+    def test_conversion(
         self,
         dataset: pathlib.Path,
         tmp_path: pathlib.Path,
@@ -216,12 +253,12 @@ class TestTerminalCommandResize:
 
         output = capsys.readouterr()
 
-        assert output.out == 'reflacx: 0 of 7 images resized\n'
-        assert output.err == 'ERROR: A MIMIC-CXR-JPG file is missing or unreadable: 7\n'
+        assert output.out == ''
+        assert output.err == 'ERROR: conversions.csv lacks images, so run the convert command first: 3\n'
 
 class TestTerminalCommandTrain:
 
-    @pytest.mark.parametrize('arguments', [['--arm', 'free', '--weight', '1'], ['--arm', 'paired'], ['--arm', 'averaged']])
+    @pytest.mark.parametrize('arguments', ARGUMENTS)
     def test_weight(
         self,
         arguments: list[str],
@@ -251,3 +288,127 @@ class TestTerminalCommandTrain:
 
         assert output.out == ''
         assert 'CXRGAZE_DATASET_DIRECTORY is required' in output.err
+
+class TestTerminalCommandCheck:
+
+    def test_model(
+        self,
+        dataset: pathlib.Path,
+        tmp_path: pathlib.Path,
+        monkeypatch: pytest.MonkeyPatch,
+        capsys: pytest.CaptureFixture[str]
+    ) -> None:
+
+        for reading in cxrgaze.reflacx.read(dataset): cv2.imwrite(str(cxrgaze.reflacx.locate(dataset, reading)), numpy.zeros((reading.height, reading.width), dtype = numpy.uint8))
+
+        monkeypatch.chdir(tmp_path)
+        monkeypatch.setenv('CXRGAZE_DATASET_DIRECTORY', str(dataset))
+        monkeypatch.setenv('CXRGAZE_COHORT_DIRECTORY', str(tmp_path))
+        monkeypatch.setenv('CXRGAZE_CACHE_DIRECTORY', str(tmp_path))
+        monkeypatch.setenv('CXRGAZE_OUTPUT_DIRECTORY', str(tmp_path))
+
+        assert cxrgaze.terminal.main(['convert']) == 0
+        assert cxrgaze.terminal.main(['resize']) == 0
+
+        capsys.readouterr()
+
+        assert cxrgaze.terminal.main(['check']) == 1
+
+        output = capsys.readouterr()
+
+        assert output.out == ''
+        assert output.err == 'ERROR: The provisional model is missing; run cxrgaze train --arm paired --seed 0 --weight 0.3 first\n'
+
+    def test_missing(
+        self,
+        tmp_path: pathlib.Path,
+        monkeypatch: pytest.MonkeyPatch,
+        capsys: pytest.CaptureFixture[str]
+    ) -> None:
+
+        monkeypatch.chdir(tmp_path)
+        monkeypatch.delenv('CXRGAZE_DATASET_DIRECTORY', raising = False)
+
+        assert cxrgaze.terminal.main(['check']) == 1
+
+        output = capsys.readouterr()
+
+        assert output.out == ''
+        assert 'CXRGAZE_DATASET_DIRECTORY is required' in output.err
+
+class TestTerminalCommandEvaluate:
+
+    def test_checkpoints(
+        self,
+        dataset: pathlib.Path,
+        tmp_path: pathlib.Path,
+        monkeypatch: pytest.MonkeyPatch,
+        capsys: pytest.CaptureFixture[str]
+    ) -> None:
+
+        monkeypatch.chdir(tmp_path)
+        monkeypatch.setenv('CXRGAZE_DATASET_DIRECTORY', str(dataset))
+        monkeypatch.setenv('CXRGAZE_COHORT_DIRECTORY', str(tmp_path))
+        monkeypatch.setenv('CXRGAZE_CACHE_DIRECTORY', str(tmp_path))
+        monkeypatch.setenv('CXRGAZE_OUTPUT_DIRECTORY', str(tmp_path))
+
+        assert cxrgaze.terminal.main(['evaluate', 'validation']) == 1
+
+        output = capsys.readouterr()
+
+        assert output.out == ''
+        assert output.err == 'ERROR: Checkpoints of the main runs are missing: 100\n'
+
+    def test_thresholds(
+        self,
+        dataset: pathlib.Path,
+        tmp_path: pathlib.Path,
+        monkeypatch: pytest.MonkeyPatch,
+        capsys: pytest.CaptureFixture[str]
+    ) -> None:
+
+        monkeypatch.chdir(tmp_path)
+        monkeypatch.setenv('CXRGAZE_DATASET_DIRECTORY', str(dataset))
+        monkeypatch.setenv('CXRGAZE_COHORT_DIRECTORY', str(tmp_path))
+        monkeypatch.setenv('CXRGAZE_CACHE_DIRECTORY', str(tmp_path))
+        monkeypatch.setenv('CXRGAZE_OUTPUT_DIRECTORY', str(tmp_path))
+
+        assert cxrgaze.terminal.main(['evaluate', 'test']) == 1
+
+        output = capsys.readouterr()
+
+        assert output.out == ''
+        assert output.err == 'ERROR: thresholds.json of the validation is missing; run cxrgaze evaluate validation first\n'
+
+    def test_repetition(
+        self,
+        dataset: pathlib.Path,
+        tmp_path: pathlib.Path,
+        monkeypatch: pytest.MonkeyPatch,
+        capsys: pytest.CaptureFixture[str]
+    ) -> None:
+
+        pathlib.Path(os.path.join(tmp_path, 'evaluation', 'external')).mkdir(parents = True)
+
+        monkeypatch.chdir(tmp_path)
+        monkeypatch.setenv('CXRGAZE_DATASET_DIRECTORY', str(dataset))
+        monkeypatch.setenv('CXRGAZE_COHORT_DIRECTORY', str(tmp_path))
+        monkeypatch.setenv('CXRGAZE_CACHE_DIRECTORY', str(tmp_path))
+        monkeypatch.setenv('CXRGAZE_OUTPUT_DIRECTORY', str(tmp_path))
+
+        assert cxrgaze.terminal.main(['evaluate', 'external']) == 1
+
+        output = capsys.readouterr()
+
+        assert output.out == ''
+        assert output.err == 'ERROR: evaluation/external exists, and each test set is evaluated once\n'
+
+    def test_target(
+        self,
+        capsys: pytest.CaptureFixture[str]
+    ) -> None:
+
+        with pytest.raises(SystemExit) as exception: cxrgaze.terminal.main(['evaluate'])
+
+        assert exception.value.code == 2
+        assert 'the following arguments are required: target' in capsys.readouterr().err
