@@ -165,7 +165,39 @@ def window(
     """
 
     left, top, side = square(width, height)
-    (xmin, ymin), (xmax, ymax) = transform(numpy.array([[left, top], [left + side, top + side]], dtype = numpy.float64), place(width, height, size = size))
+
+    return _mark(numpy.array([[left, top], [left + side, top + side]], dtype = numpy.float64), place(width, height, size = size), size)
+
+def region(
+    width: int,
+    height: int,
+    *,
+    size: int = SIZE
+) -> numpy.typing.NDArray[numpy.bool]:
+
+    """Marks the grid pixels of a padded image that lie on the image rather than on the padding.
+
+    A grid pixel lies on the image when its centre does, as for the masks of
+    ellipses and boxes.
+
+    Args:
+        width: Image width in pixels.
+        height: Image height in pixels.
+        size: Side of the grid in pixels.
+
+    Returns:
+        The size by size mask of the image's pixels, with rows first.
+    """
+
+    return _mark(numpy.array([[0.0, 0.0], [width, height]]), place(width, height, size = size), size)
+
+def _mark(
+    corners: numpy.typing.NDArray[numpy.float64],
+    placement: Placement,
+    size: int
+) -> numpy.typing.NDArray[numpy.bool]:
+
+    (xmin, ymin), (xmax, ymax) = transform(corners, placement)
     centres = numpy.arange(size) + 0.5
     columns, rows = centres[numpy.newaxis, :], centres[:, numpy.newaxis]
 

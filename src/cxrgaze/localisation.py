@@ -4,6 +4,11 @@ import numpy
 import numpy.typing
 import sklearn.metrics
 
+# Thresholds of the min-max scaled map among which CheXlocalize chooses, per disease on
+# validation, the one with the largest mean IoU (Saporta et al., Nat Mach Intell 2022;
+# tune_heatmap_threshold.py).
+THRESHOLDS = (0.2, 0.3, 0.4, 0.5, 0.6, 0.7)
+
 def auc(
     explanation: numpy.typing.NDArray[numpy.floating],
     mask: numpy.typing.NDArray[numpy.bool],
@@ -22,8 +27,8 @@ def auc(
     negatives fall where the positives of the prior's images lie, as the
     shuffled AUC draws them from other images' fixations (Bylinskii et al.,
     TPAMI 2019). A map that depends only on location then scores 0.5 on
-    average over those images. Weights of zero inside the mask leave only
-    the rest of the frame as negatives.
+    average over those images. Weights of one on the image region outside the
+    mask, and zero elsewhere, give the plain pixel AUC.
 
     Args:
         explanation: Map on the square grid, with rows first.
@@ -41,3 +46,63 @@ def auc(
     sample = numpy.concatenate([numpy.ones(positives.size), weights.ravel()])
 
     return float(sklearn.metrics.roc_auc_score(labels, scores, sample_weight = sample))
+
+def iou(
+    explanation: numpy.typing.NDArray[numpy.floating],
+    mask: numpy.typing.NDArray[numpy.bool],
+    region: numpy.typing.NDArray[numpy.bool],
+    threshold: float
+) -> float:
+
+    """Scores an explanation map against a reference mask as the IoU of the binarised map.
+
+    As in CheXlocalize, the map is scaled to run from 0 to 1 over the image
+    region, and the pixels of the region above the threshold form the
+    prediction. A map that is constant over the region predicts nothing and
+    scores 0.
+
+    Args:
+        explanation: Map on the square grid, with rows first.
+        mask: Reference mask on the same grid, inside the region and with at least one pixel.
+        region: Pixels of the grid on the image (cxrgaze.geometry.region).
+        threshold: Scaled value that a predicted pixel exceeds, such as one of THRESHOLDS.
+
+    Returns:
+        The intersection over the union of the prediction and the mask, from 0 to 1.
+    """
+
+    values = explanation[region]
+    low, high = float(values.min()), float(values.max())
+
+    if high <= low: return 0.0
+
+    prediction = region & ((explanation - low) / (high - low) > threshold)
+
+    return float((prediction & mask).sum() / (prediction | mask).sum())
+
+def hit(
+    explanation: numpy.typing.NDArray[numpy.floating],
+    mask: numpy.typing.NDArray[numpy.bool],
+    region: numpy.typing.NDArray[numpy.bool]
+) -> float:
+
+    """Scores whether the maximum of an explanation map lies in a reference mask.
+
+    The maximum is taken over the image region, as the hit rate of
+    CheXlocalize takes it over the image. When several pixels share it, the
+    score is the share of them in the mask, the chance of a hit for one of
+    them taken at random; a map that is constant over the region scores the
+    mask's share of the region.
+
+    Args:
+        explanation: Map on the square grid, with rows first.
+        mask: Reference mask on the same grid, inside the region.
+        region: Pixels of the grid on the image (cxrgaze.geometry.region).
+
+    Returns:
+        The score, from 0 to 1; 1 or 0 when the maximum is unique.
+    """
+
+    peaks = region & (explanation >= explanation[region].max())
+
+    return float((peaks & mask).sum() / peaks.sum())

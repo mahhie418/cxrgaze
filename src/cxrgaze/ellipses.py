@@ -112,7 +112,6 @@ def draw(
     """
 
     placement = cxrgaze.geometry.place(reading.width, reading.height, size = size)
-    (left, top), (right, bottom) = cxrgaze.geometry.transform(numpy.array([[0.0, 0.0], [reading.width, reading.height]]), placement)
     centres = numpy.arange(size) + 0.5
     columns, rows = centres[numpy.newaxis, :], centres[:, numpy.newaxis]
     mask = numpy.zeros((size, size), dtype = numpy.bool)
@@ -124,7 +123,7 @@ def draw(
         (xmin, ymin), (xmax, ymax) = cxrgaze.geometry.transform(numpy.array([[ellipse.xmin, ellipse.ymin], [ellipse.xmax, ellipse.ymax]]), placement)
         mask |= ((columns - (xmin + xmax) / 2) / ((xmax - xmin) / 2)) ** 2 + ((rows - (ymin + ymax) / 2) / ((ymax - ymin) / 2)) ** 2 <= 1
 
-    return mask & (left <= columns) & (columns < right) & (top <= rows) & (rows < bottom)
+    return mask & cxrgaze.geometry.region(reading.width, reading.height, size = size)
 
 def _parse(
     row: dict[str, str],

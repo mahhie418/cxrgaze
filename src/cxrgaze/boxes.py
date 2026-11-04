@@ -116,7 +116,6 @@ def draw(
     """
 
     placement = cxrgaze.geometry.place(image.width, image.height, size = size)
-    (left, top), (right, bottom) = cxrgaze.geometry.transform(numpy.array([[0.0, 0.0], [image.width, image.height]]), placement)
     centres = numpy.arange(size) + 0.5
     columns, rows = centres[numpy.newaxis, :], centres[:, numpy.newaxis]
     mask = numpy.zeros((size, size), dtype = numpy.bool)
@@ -128,7 +127,7 @@ def draw(
         (xmin, ymin), (xmax, ymax) = cxrgaze.geometry.transform(numpy.array([[box.xmin, box.ymin], [box.xmax, box.ymax]]), placement)
         mask |= (xmin <= columns) & (columns < xmax) & (ymin <= rows) & (rows < ymax)
 
-    return mask & (left <= columns) & (columns < right) & (top <= rows) & (rows < bottom)
+    return mask & cxrgaze.geometry.region(image.width, image.height, size = size)
 
 def group(
     boxes: collections.abc.Iterable[Box]

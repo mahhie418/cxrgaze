@@ -18,6 +18,19 @@ RANKINGS = [
 
 LOCATIONS = ['centre', 'prior', 'random']
 
+OVERLAPS = [
+    (0.2, 1 / 4),
+    (0.6, 1 / 3),
+    (0.9, 1 / 2)
+]
+
+PEAKS = [
+    ([[9.0, 2.0, 0.0, 9.0], [9.0, 0.0, 0.0, 9.0]], 1.0),
+    ([[9.0, 0.0, 2.0, 9.0], [9.0, 0.0, 0.0, 9.0]], 0.0),
+    ([[9.0, 2.0, 2.0, 9.0], [9.0, 0.0, 0.0, 9.0]], 0.5),
+    ([[0.0, 0.0, 0.0, 0.0], [0.0, 0.0, 0.0, 0.0]], 0.25)
+]
+
 def reading(
     identifier: str
 ) -> cxrgaze.reflacx.Reading:
@@ -74,6 +87,52 @@ def test_localisation_complement_bias() -> None:
     scores = [cxrgaze.localisation.auc(frequency, mask, frequency * ~mask) for mask in masks]
 
     assert numpy.mean(scores) > 0.5
+
+def test_localisation_plain_auc() -> None:
+
+    explanation = numpy.array([[9.0, 3.0, 1.0, 9.0], [9.0, 2.0, 2.0, 9.0], [9.0, 1.0, 0.0, 9.0], [9.0, 0.0, 1.0, 9.0]])
+    mask = numpy.zeros((4, 4), dtype = numpy.bool)
+    mask[0, 1] = mask[1, 1] = True
+    region = numpy.zeros((4, 4), dtype = numpy.bool)
+    region[:, 1:3] = True
+
+    assert cxrgaze.localisation.auc(explanation, mask, (region & ~mask).astype(numpy.float64)) == pytest.approx(23 / 24)
+
+@pytest.mark.parametrize(('threshold', 'expected'), OVERLAPS)
+def test_localisation_overlap_threshold(
+    threshold: float,
+    expected: float
+) -> None:
+
+    explanation = numpy.array([[-5.0, 1.0, 0.8, -5.0], [-5.0, 0.5, 0.0, -5.0], [-5.0, 0.0, 0.0, -5.0], [-5.0, 0.0, 0.0, -5.0]])
+    mask = numpy.zeros((4, 4), dtype = numpy.bool)
+    mask[0, 1] = mask[1, 2] = True
+    region = numpy.zeros((4, 4), dtype = numpy.bool)
+    region[:, 1:3] = True
+
+    assert cxrgaze.localisation.iou(explanation, mask, region, threshold) == pytest.approx(expected)
+
+def test_localisation_overlap_constant() -> None:
+
+    mask = numpy.zeros((4, 4), dtype = numpy.bool)
+    mask[0, 1] = True
+    region = numpy.zeros((4, 4), dtype = numpy.bool)
+    region[:, 1:3] = True
+
+    assert cxrgaze.localisation.iou(numpy.zeros((4, 4)), mask, region, 0.5) == 0.0
+
+@pytest.mark.parametrize(('explanation', 'expected'), PEAKS)
+def test_localisation_hit_share(
+    explanation: list[list[float]],
+    expected: float
+) -> None:
+
+    mask = numpy.zeros((2, 4), dtype = numpy.bool)
+    mask[0, 1] = True
+    region = numpy.zeros((2, 4), dtype = numpy.bool)
+    region[:, 1:3] = True
+
+    assert cxrgaze.localisation.hit(numpy.array(explanation), mask, region) == pytest.approx(expected)
 
 def test_localisation_correct_map() -> None:
 

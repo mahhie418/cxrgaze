@@ -71,6 +71,13 @@ def test_geometry_image_cropping() -> None:
     assert cropped.dtype == numpy.uint8
     assert cropped.tolist() == [[255] * 4] * 4
 
+def test_geometry_image_region() -> None:
+
+    expected = numpy.zeros((30, 30), dtype = numpy.bool)
+    expected[:, 5:25] = True
+
+    assert numpy.array_equal(cxrgaze.geometry.region(20, 30, size = 30), expected)
+
 def test_geometry_crop_window() -> None:
 
     expected = numpy.zeros((30, 30), dtype = numpy.bool)
