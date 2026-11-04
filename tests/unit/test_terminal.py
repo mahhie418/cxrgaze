@@ -1,3 +1,5 @@
+import csv
+import json
 import os
 import pathlib
 
@@ -5,9 +7,13 @@ import cv2
 import numpy
 import pytest
 
+import cxrgaze.bootstrap
+import cxrgaze.labels
+import cxrgaze.localisation
 import cxrgaze.product
 import cxrgaze.reflacx
 import cxrgaze.terminal
+import cxrgaze.training
 import cxrgaze.vindrcxr
 
 ARGUMENTS = [
@@ -15,6 +21,32 @@ ARGUMENTS = [
     ['--arm', 'paired'],
     ['--arm', 'averaged']
 ]
+
+def record(
+    directory: pathlib.Path
+) -> None:
+
+    samples = [f'xxx{index}' for index in range(8)]
+    positives = [(sample, label) for index, sample in enumerate(samples) for column, label in enumerate(cxrgaze.labels.DISEASES) if (index + column) % 2 == 0]
+    runs = [(arm, seed, checkpoint) for arm in cxrgaze.training.ARMS for seed in range(1, 11) for checkpoint in ('model', 'last')]
+    statics = [(name, '', '') for name in ('lesion prior', 'gaze prior', 'global gaze prior', 'centre', 'uniform', 'ceiling')]
+
+    folder = pathlib.Path(os.path.join(directory, 'evaluation', 'validation', 'rows'))
+    folder.mkdir(parents = True)
+
+    with pathlib.Path(os.path.join(folder, 'pairs.csv')).open('w', encoding = 'utf-8', newline = '') as file:
+
+        writer = csv.writer(file, lineterminator = '\n')
+        writer.writerow(['sample', 'patient', 'disease', 'certainty', 'source', 'seed', 'checkpoint', 'auc', 'pa', 'box', 'outside', 'plain', *(f'iou {threshold:g}' for threshold in cxrgaze.localisation.THRESHOLDS), 'hit'])
+        writer.writerows([sample, sample, label, 3, source, seed, checkpoint, 0.7 if source == 'paired' else 0.6, 0.5, '', 0.5, 0.5, *[0.5] * len(cxrgaze.localisation.THRESHOLDS), 0.5] for source, seed, checkpoint in [*runs, *statics] for sample, label in positives)
+
+    with pathlib.Path(os.path.join(folder, 'predictions.csv')).open('w', encoding = 'utf-8', newline = '') as file:
+
+        writer = csv.writer(file, lineterminator = '\n')
+        writer.writerow(['sample', 'patient', 'disease', 'label', 'arm', 'seed', 'checkpoint', 'probability'])
+        writer.writerows([sample, sample, label, int((sample, label) in positives), arm, seed, checkpoint, (index + 1) / 10] for arm, seed, checkpoint in runs for index, sample in enumerate(samples) for label in cxrgaze.labels.DISEASES)
+
+    pathlib.Path(os.path.join(folder.parent, 'thresholds.json')).write_text(json.dumps({'iou': dict.fromkeys(cxrgaze.labels.DISEASES, 0.5), 'youden': []}), encoding = 'utf-8')
 
 def test_terminal_version_option(
     capsys: pytest.CaptureFixture[str]
@@ -412,3 +444,52 @@ class TestTerminalCommandEvaluate:
 
         assert exception.value.code == 2
         assert 'the following arguments are required: target' in capsys.readouterr().err
+
+class TestTerminalCommandAnalyse:
+
+    def test_estimates(
+        self,
+        tmp_path: pathlib.Path,
+        monkeypatch: pytest.MonkeyPatch,
+        capsys: pytest.CaptureFixture[str]
+    ) -> None:
+
+        record(tmp_path)
+
+        monkeypatch.chdir(tmp_path)
+        monkeypatch.setenv('CXRGAZE_DATASET_DIRECTORY', str(tmp_path))
+        monkeypatch.setenv('CXRGAZE_COHORT_DIRECTORY', str(tmp_path))
+        monkeypatch.setenv('CXRGAZE_CACHE_DIRECTORY', str(tmp_path))
+        monkeypatch.setenv('CXRGAZE_OUTPUT_DIRECTORY', str(tmp_path))
+        monkeypatch.setattr(cxrgaze.bootstrap, 'REPLICATES', 5)
+
+        assert cxrgaze.terminal.main(['analyse', 'validation']) == 0
+
+        lines = capsys.readouterr().out.splitlines()
+
+        with pathlib.Path(os.path.join(tmp_path, 'analysis', 'validation', 'estimates.csv')).open(encoding = 'utf-8', newline = '') as file: rows = list(csv.DictReader(file))
+
+        assert lines[0] == 'analysis/validation: 8 patients, 10 seeds, 5 replicates (seed 0), intervals at 95%'
+        assert 'paired - matched, model: lesion-prior AUC. +0.100 (+0.100 to +0.100), SE. 0.000 (patients 0.000, seeds 0.000); AUROC. +0.000 (+0.000 to +0.000), SE. 0.000 (patients 0.000, seeds 0.000)' in lines
+        assert list(rows[0]) == ['estimand', 'metric', 'checkpoint', 'certainty', 'disease', 'excluded', 'estimate', 'lower', 'upper', 'error', 'patients', 'seeds']
+        assert {row['estimand'] for row in rows if row['metric'] == 'auroc'} == {*cxrgaze.training.ARMS, 'paired - matched', 'paired - shuffled', 'paired - averaged', 'paired - free', 'shuffled - free', 'matched - free', 'averaged - free'}
+
+    def test_rows(
+        self,
+        tmp_path: pathlib.Path,
+        monkeypatch: pytest.MonkeyPatch,
+        capsys: pytest.CaptureFixture[str]
+    ) -> None:
+
+        monkeypatch.chdir(tmp_path)
+        monkeypatch.setenv('CXRGAZE_DATASET_DIRECTORY', str(tmp_path))
+        monkeypatch.setenv('CXRGAZE_COHORT_DIRECTORY', str(tmp_path))
+        monkeypatch.setenv('CXRGAZE_CACHE_DIRECTORY', str(tmp_path))
+        monkeypatch.setenv('CXRGAZE_OUTPUT_DIRECTORY', str(tmp_path))
+
+        assert cxrgaze.terminal.main(['analyse', 'test']) == 1
+
+        output = capsys.readouterr()
+
+        assert output.out == ''
+        assert output.err == 'ERROR: evaluation/test/rows/pairs.csv is missing; run cxrgaze evaluate test first\n'

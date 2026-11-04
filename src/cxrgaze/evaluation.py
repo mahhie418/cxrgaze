@@ -11,7 +11,7 @@ import cxrgaze.localisation
 
 class EvaluationError(Exception):
 
-    """Raised when an evaluation cannot run: a checkpoint or the validation thresholds are missing, or a test set was evaluated before."""
+    """Raised when an evaluation cannot run or be analysed: a checkpoint, the validation thresholds or the rows of an evaluation are missing, or a test set was evaluated before."""
 
 @dataclasses.dataclass(frozen = True, kw_only = True, slots = True)
 class Sample:

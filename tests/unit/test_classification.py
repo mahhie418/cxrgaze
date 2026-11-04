@@ -7,6 +7,12 @@ LABELS = numpy.array([[False, False], [False, False], [True, True], [True, True]
 
 SCORES = numpy.array([[0.1, 0.2], [0.4, 0.3], [0.35, 0.6], [0.8, 0.9]], dtype = numpy.float32)
 
+def test_classification_auroc_weights() -> None:
+
+    weights = numpy.array([1, 2, 1, 3], dtype = numpy.int64)
+
+    assert cxrgaze.classification.auroc(LABELS, SCORES, weights) == pytest.approx(cxrgaze.classification.auroc(numpy.repeat(LABELS, weights, axis = 0), numpy.repeat(SCORES, weights, axis = 0)))
+
 def test_classification_operating_points() -> None:
 
     assert cxrgaze.classification.youden(LABELS, SCORES) == pytest.approx((0.8, 0.6))
