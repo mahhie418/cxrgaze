@@ -112,7 +112,7 @@ def _build() -> argparse.ArgumentParser:
     commands = parser.add_subparsers(title = 'commands', metavar = '<command>', required = True)
     cohort = commands.add_parser('cohort', help = 'write the REFLACX and VinDr-CXR cohort tables')
     cohort.set_defaults(handler = _cohort)
-    conversion = commands.add_parser('convert', help = 'convert the VinDr-CXR DICOM files to JPG')
+    conversion = commands.add_parser('convert', help = 'convert the VinDr-CXR DICOM. files to JPG.')
     conversion.set_defaults(handler = _convert)
     resizing = commands.add_parser('resize', help = 'pad and resize the REFLACX and VinDr-CXR images once')
     resizing.set_defaults(handler = _resize)
@@ -229,7 +229,7 @@ def _classification(
     values: dict[str, float] | None
 ) -> str:
 
-    return '' if values is None else f', AUROC {values['auroc']:.3f}, Brier {values['brier']:.3f}'
+    return '' if values is None else f', AUROC. {values['auroc']:.3f}, Brier {values['brier']:.3f}'
 
 def _classify(
     name: str,
@@ -244,9 +244,9 @@ def _classify(
 
     print()
 
-    for label, first, second in zip(cxrgaze.labels.DISEASES, padding, cropping, strict = True): print(f'{label} ({cxrgaze.classifier.PATHOLOGIES[label]}) AUROC of the off-the-shelf model on {name}: padding {first:.3f}, crop {second:.3f}')
+    for label, first, second in zip(cxrgaze.labels.DISEASES, padding, cropping, strict = True): print(f'{label} ({cxrgaze.classifier.PATHOLOGIES[label]}) AUROC. of the off-the-shelf model on {name}: padding {first:.3f}, crop {second:.3f}')
 
-    print(f'macro AUROC of the off-the-shelf model on {name}: padding {numpy.mean(padding):.3f}, crop {numpy.mean(cropping):.3f}')
+    print(f'macro AUROC. of the off-the-shelf model on {name}: padding {numpy.mean(padding):.3f}, crop {numpy.mean(cropping):.3f}')
 
 def _cohort(
     _: argparse.Namespace
@@ -288,7 +288,7 @@ def _cohort(
     outlines = [not cxrgaze.boxes.draw(boxes.get(radiograph.image, []), label, radiograph).any() for radiograph in _track(radiographs, 'Drawing box masks') if radiograph.split == 'test' for label in cxrgaze.labels.DISEASES if radiograph.labels[label]]
 
     print(f'{path.name}: {len(readings)} readings ({', '.join(f'phase {phase}: {count}' for phase, count in sorted(phases.items()))})')
-    print(f'patients: {len({reading.patient for reading in readings})}, images: {len({reading.image for reading in readings})}, missing JPG files: {len(absences)}')
+    print(f'patients: {len({reading.patient for reading in readings})}, images: {len({reading.image for reading in readings})}, missing JPG. files: {len(absences)}')
     print()
     print(f'images by view: {', '.join(f'{name} {count}' for name, count in sorted(views.items()))}')
     print(f'images by sex: {', '.join(f'{name} {sexes[name]}' for name in (*cxrgaze.attributes.SEXES, 'unknown'))}')
@@ -501,10 +501,10 @@ def _evaluate(
     if limits is None: pathlib.Path(os.path.join(directory, _THRESHOLDS)).write_text(json.dumps({'iou': thresholds, 'youden': operations}, indent = 2), encoding = 'utf-8')
 
     print(f'{_EVALUATION}/{namespace.target}: {len(samples)} images ({len({sample.patient for sample in samples})} patients), pairs: {', '.join(f'{count}' if certainty is None else f'{count} at certainty >= {certainty}' for certainty, count in collections.Counter(pair.certainty for pair in pairs).items())}, checkpoints: {len(runs)}, static maps: {len(statics)}, device {device.type}')
-    print(f'IoU thresholds ({'chosen on' if limits is None else 'from'} validation): {', '.join(f'{label} {value:g}' for label, value in thresholds.items())}')
+    print(f'IoU. thresholds ({'chosen on' if limits is None else 'from'} validation): {', '.join(f'{label} {value:g}' for label, value in thresholds.items())}')
     print()
 
-    for (source, checkpoint), values in localisation.items(): print(f'{source}{'' if checkpoint is None else f', {checkpoint}'}: lesion-prior AUC {values['auc']:.3f}, plain AUC {values['plain']:.3f}, mIoU {values['iou']:.3f}, hit rate {values['hit']:.3f}{_classification(classification.get((source, checkpoint)))}')
+    for (source, checkpoint), values in localisation.items(): print(f'{source}{'' if checkpoint is None else f', {checkpoint}'}: lesion-prior AUC. {values['auc']:.3f}, plain AUC. {values['plain']:.3f}, mIoU. {values['iou']:.3f}, hit rate {values['hit']:.3f}{_classification(classification.get((source, checkpoint)))}')
 
     return 0
 
@@ -849,9 +849,9 @@ def _train(
     print(f'{folder.as_posix()}: arm {namespace.arm}, weight {weight:g}, seed {namespace.seed}, device {device.type}')
     print(f'readings: train {len(groups['train'])}, validation {len(groups['validation'])}, with gaze heatmaps {len(heatmaps)}')
     print()
-    print(f'best epoch: {best + 1} of {len(epochs)}, validation macro AUROC: {numpy.mean(epochs[best].aurocs):.3f}')
+    print(f'best epoch: {best + 1} of {len(epochs)}, validation macro AUROC.: {numpy.mean(epochs[best].aurocs):.3f}')
 
-    for label, value in zip(cxrgaze.labels.DISEASES, epochs[best].aurocs, strict = True): print(f'{label} validation AUROC: {value:.3f}')
+    for label, value in zip(cxrgaze.labels.DISEASES, epochs[best].aurocs, strict = True): print(f'{label} validation AUROC.: {value:.3f}')
 
     return 0
 
@@ -864,9 +864,9 @@ def _trial(
 
     print()
 
-    for index, label in enumerate(cxrgaze.labels.DISEASES): print(f'{label} AUROC of the provisional model: {', '.join(f'{name} {values[index]:.3f}' for name, values in aurocs.items())}')
+    for index, label in enumerate(cxrgaze.labels.DISEASES): print(f'{label} AUROC. of the provisional model: {', '.join(f'{name} {values[index]:.3f}' for name, values in aurocs.items())}')
 
-    print(f'macro AUROC of the provisional model: {', '.join(f'{name} {numpy.mean(values):.3f}' for name, values in aurocs.items())}')
+    print(f'macro AUROC. of the provisional model: {', '.join(f'{name} {numpy.mean(values):.3f}' for name, values in aurocs.items())}')
 
 def _vindrcxr(
     folder: pathlib.Path,

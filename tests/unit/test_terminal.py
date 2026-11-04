@@ -64,7 +64,7 @@ class TestTerminalCommandCohort:
 
         output = capsys.readouterr()
 
-        assert output.out.startswith('reflacx.csv: 7 readings (phase 1: 1, phase 2: 1, phase 3: 5)\npatients: 6, images: 7, missing JPG files: 0\n')
+        assert output.out.startswith('reflacx.csv: 7 readings (phase 1: 1, phase 2: 1, phase 3: 5)\npatients: 6, images: 7, missing JPG. files: 0\n')
         assert '\n\nimages by view: AP 4, PA 3\nimages by sex: F 3, M 1, unknown 3\nimages by age band: <40 1, 40-59 1, 60-79 1, 80+ 1, unknown 3\n\n' in output.out
         assert '\n\nphase 3 readings (patients): train 4 (3), validation 0 (0), test 1 (1)\n\n' in output.out
         assert 'Atelectasis positives (certainty >= 3): train 3, validation 0, test 0\n' in output.out
@@ -233,7 +233,7 @@ class TestTerminalCommandResize:
         output = capsys.readouterr()
 
         assert output.out == 'reflacx: 0 of 7 images resized\nvindr-cxr: 2 of 3 images resized\n'
-        assert output.err == 'ERROR: A MIMIC-CXR-JPG file is missing or unreadable: 7\nERROR: A VinDr-CXR JPG file is missing or unreadable; run cxrgaze convert first: 1\n'
+        assert output.err == 'ERROR: A MIMIC-CXR-JPG file is missing or unreadable: 7\nERROR: A VinDr-CXR JPG. file is missing or unreadable; run cxrgaze convert first: 1\n'
 
     def test_conversion(
         self,
