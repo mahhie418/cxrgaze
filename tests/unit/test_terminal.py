@@ -10,6 +10,12 @@ import cxrgaze.reflacx
 import cxrgaze.terminal
 import cxrgaze.vindrcxr
 
+ARGUMENTS = [
+    ['--arm', 'free', '--weight', '1'],
+    ['--arm', 'paired'],
+    ['--arm', 'averaged']
+]
+
 def test_terminal_version_option(
     capsys: pytest.CaptureFixture[str]
 ) -> None:
@@ -221,7 +227,7 @@ class TestTerminalCommandResize:
 
 class TestTerminalCommandTrain:
 
-    @pytest.mark.parametrize('arguments', [['--arm', 'free', '--weight', '1'], ['--arm', 'paired'], ['--arm', 'averaged']])
+    @pytest.mark.parametrize('arguments', ARGUMENTS)
     def test_weight(
         self,
         arguments: list[str],
