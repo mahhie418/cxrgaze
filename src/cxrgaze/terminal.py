@@ -95,6 +95,10 @@ _EFFECT = 'mde.json'
 # detectable effect.
 _HYPOTHESES = (('paired', 'matched'), ('paired', 'shuffled'), ('paired', 'averaged'))
 
+# Secondary hypothesis on each test set, set from validation before either test set was scored:
+# the first hypothesis's contrast in the AUROC of this disease.
+_SECONDARY = 'Lung nodule or mass'
+
 # Contrasts that the analyse command reports: the hypotheses, each gaze arm against the gaze-free
 # arm, and the paired arm against the static gaze priors.
 _CONTRASTS = (
@@ -179,6 +183,7 @@ def _analyse(
         outcomes = list(csv.DictReader(_read(output, namespace.target, _ROWS, 'predictions.csv').splitlines()))
         thresholds = {str(label): float(value) for label, value in json.loads(_read(output, 'validation', _THRESHOLDS))['iou'].items()}
         tallies = {target: collections.Counter(pair.disease for pair in _gather(settings, target)[2] if pair.certainty in (cxrgaze.labels.THRESHOLD, None)) for target in _TARGETS[1:]} if namespace.target == 'validation' else {}
+        effects = {} if namespace.target == 'validation' else _effect(output)
 
     except (cxrgaze.configuration.ConfigurationError, cxrgaze.evaluation.EvaluationError, cxrgaze.reflacx.REFLACXError, cxrgaze.split.SplitError, cxrgaze.attributes.MIMICError, cxrgaze.vindrcxr.VinDrCXRError) as error:
 
@@ -198,6 +203,7 @@ def _analyse(
     _write(pathlib.Path(os.path.join(directory, 'estimates.csv')), rows)
 
     detections = _detect(directory, averages, records, tallies) if tallies else {}
+    hypotheses = _sequence(directory, averages, primary, effects[namespace.target]) if effects else []
 
     print(f'{_ANALYSIS}/{namespace.target}: {len(patients)} patients, {len(_SEEDS)} seeds, {cxrgaze.bootstrap.REPLICATES} replicates (seed {_SEED}), intervals at {cxrgaze.bootstrap.COVERAGE:.0%}')
     print()
@@ -212,6 +218,10 @@ def _analyse(
 
         print()
         print(f'minimum detectable effect of {' - '.join(_HYPOTHESES[0])} at {cxrgaze.bootstrap.POWER:.0%} power: {', '.join(f'{target} {detection.effect:.3f} (SE. {detection.error:.3f}: patients {detection.patients:.3f}, seeds {detection.seeds:.3f})' for target, detection in detections.items())}')
+
+    if hypotheses: print()
+
+    for row in hypotheses: print(f'{row['hypothesis']} {row['contrast']}{f', {row['disease']}' if row['disease'] else ''}: {'AUROC.' if row['metric'] == 'auroc' else 'lesion-prior AUC.'} {row['estimate']:+.3f} ({row['lower']:+.3f} to {row['upper']:+.3f}), {row['status']}, {'success' if row['success'] else 'no success'}{f', {row['verdict']} ({row['effect']:.3f})' if row['verdict'] else ''}')
 
     return 0
 
@@ -600,6 +610,18 @@ def _donors(
     print(f'shuffled donors (seed {_SEED}): {len(shuffled)} train readings, same patient: {sum(patients[recipient] == patients[donor] for recipient, donor in shuffled.items())}')
     print(f'matched donors (seed {_SEED}): {len(matched)} train readings in {len(set(patterns.values()))} patterns, exact: {sum(patterns[recipient] == patterns[donor] for recipient, donor in matched.items())}, same patient: {sum(patients[recipient] == patients[donor] for recipient, donor in matched.items())}')
 
+def _effect(
+    output: pathlib.Path
+) -> dict[str, float]:
+
+    path = pathlib.Path(os.path.join(output, _ANALYSIS, 'validation', _EFFECT))
+
+    if not path.is_file(): raise cxrgaze.evaluation.EvaluationError(f'{_ANALYSIS}/validation/{_EFFECT} is missing; run cxrgaze analyse validation first')
+
+    record = json.loads(path.read_text(encoding = 'utf-8'))
+
+    return {target: float(record[target]['effect']) for target in _TARGETS[1:]}
+
 def _estimates(
     averages: dict[tuple[str, str, str, str], cxrgaze.bootstrap.Replicates]
 ) -> list[dict[str, object]]:
@@ -733,7 +755,7 @@ def _limits(
     path = pathlib.Path(os.path.join(output, _EVALUATION, 'validation', _THRESHOLDS))
 
     if not path.is_file(): raise cxrgaze.evaluation.EvaluationError(f'{_THRESHOLDS} of the validation is missing; run cxrgaze evaluate validation first')
-    if not pathlib.Path(os.path.join(output, _ANALYSIS, 'validation', _EFFECT)).is_file(): raise cxrgaze.evaluation.EvaluationError(f'{_ANALYSIS}/validation/{_EFFECT} is missing; run cxrgaze analyse validation first')
+    _effect(output)
 
     record = json.loads(path.read_text(encoding = 'utf-8'))
     thresholds = {label: float(value) for label, value in record['iou'].items()}
@@ -970,6 +992,31 @@ def _score(
     scores = dict(zip(itertools.chain.from_iterable(chunks), itertools.chain.from_iterable(results), strict = True))
 
     return [scores[index] for index in range(len(pairs))]
+
+def _sequence(
+    directory: pathlib.Path,
+    averages: dict[tuple[str, str, str, str], cxrgaze.bootstrap.Replicates],
+    primary: str,
+    effect: float
+) -> list[dict[str, object]]:
+
+    columns = list(range(len(cxrgaze.labels.DISEASES)))
+    rows: list[dict[str, object]] = []
+    confirmed = True
+
+    for index, (first, second) in enumerate(_HYPOTHESES):
+
+        summary = cxrgaze.bootstrap.summarise(cxrgaze.bootstrap.difference(averages[first, 'model', primary, 'auc'], averages[second, 'model', primary, 'auc']), columns)
+        rows.append({'hypothesis': f'H{index + 1}', 'contrast': f'{first} - {second}', 'metric': 'auc', 'disease': '', 'estimate': summary.estimate, 'lower': summary.lower, 'upper': summary.upper, 'effect': effect, 'status': 'confirmatory' if confirmed else 'exploratory', 'success': int(summary.lower > 0), 'verdict': cxrgaze.bootstrap.judge(summary, effect)})
+        confirmed = confirmed and summary.lower > 0
+
+    first, second = _HYPOTHESES[0]
+    summary = cxrgaze.bootstrap.summarise(cxrgaze.bootstrap.difference(averages[first, 'model', '', 'auroc'], averages[second, 'model', '', 'auroc']), [cxrgaze.labels.DISEASES.index(_SECONDARY)])
+    rows.append({'hypothesis': 'secondary', 'contrast': f'{first} - {second}', 'metric': 'auroc', 'disease': _SECONDARY, 'estimate': summary.estimate, 'lower': summary.lower, 'upper': summary.upper, 'effect': '', 'status': 'secondary', 'success': int(summary.lower > 0), 'verdict': ''})
+
+    _write(pathlib.Path(os.path.join(directory, 'hypotheses.csv')), rows)
+
+    return rows
 
 def _statics(
     pairs: list[cxrgaze.evaluation.Pair],

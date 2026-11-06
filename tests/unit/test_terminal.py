@@ -23,7 +23,8 @@ ARGUMENTS = [
 ]
 
 def record(
-    directory: pathlib.Path
+    directory: pathlib.Path,
+    target: str
 ) -> None:
 
     samples = [f'xxx{index}' for index in range(8)]
@@ -31,7 +32,7 @@ def record(
     runs = [(arm, seed, checkpoint) for arm in cxrgaze.training.ARMS for seed in range(1, 11) for checkpoint in ('model', 'last')]
     statics = [(name, '', '') for name in ('lesion prior', 'gaze prior', 'global gaze prior', 'centre', 'uniform', 'ceiling')]
 
-    folder = pathlib.Path(os.path.join(directory, 'evaluation', 'validation', 'rows'))
+    folder = pathlib.Path(os.path.join(directory, 'evaluation', target, 'rows'))
     folder.mkdir(parents = True)
 
     with pathlib.Path(os.path.join(folder, 'pairs.csv')).open('w', encoding = 'utf-8', newline = '') as file:
@@ -46,7 +47,9 @@ def record(
         writer.writerow(['sample', 'patient', 'disease', 'label', 'arm', 'seed', 'checkpoint', 'probability'])
         writer.writerows([sample, sample, label, int((sample, label) in positives), arm, seed, checkpoint, (index + 1) / 10] for arm, seed, checkpoint in runs for index, sample in enumerate(samples) for label in cxrgaze.labels.DISEASES)
 
-    pathlib.Path(os.path.join(folder.parent, 'thresholds.json')).write_text(json.dumps({'iou': dict.fromkeys(cxrgaze.labels.DISEASES, 0.5), 'youden': []}), encoding = 'utf-8')
+    pathlib.Path(os.path.join(directory, 'evaluation', 'validation')).mkdir(exist_ok = True)
+
+    pathlib.Path(os.path.join(directory, 'evaluation', 'validation', 'thresholds.json')).write_text(json.dumps({'iou': dict.fromkeys(cxrgaze.labels.DISEASES, 0.5), 'youden': []}), encoding = 'utf-8')
 
 def test_terminal_version_option(
     capsys: pytest.CaptureFixture[str]
@@ -483,7 +486,7 @@ class TestTerminalCommandAnalyse:
 
         for reading in cxrgaze.reflacx.read(dataset): cv2.imwrite(str(cxrgaze.reflacx.locate(dataset, reading)), numpy.zeros((reading.height, reading.width), dtype = numpy.uint8))
 
-        record(tmp_path)
+        record(tmp_path, 'validation')
 
         monkeypatch.chdir(tmp_path)
         monkeypatch.setenv('CXRGAZE_DATASET_DIRECTORY', str(dataset))
@@ -512,6 +515,64 @@ class TestTerminalCommandAnalyse:
         assert effect['validation']['pairs'] == dict.fromkeys(cxrgaze.labels.DISEASES, 4)
         assert effect['test']['pairs'] == {'Consolidation': 1}
         assert effect['external']['pairs'] == {'Lung nodule or mass': 1, 'Pleural abnormality': 1}
+
+    def test_hypotheses(
+        self,
+        tmp_path: pathlib.Path,
+        monkeypatch: pytest.MonkeyPatch,
+        capsys: pytest.CaptureFixture[str]
+    ) -> None:
+
+        record(tmp_path, 'test')
+
+        folder = pathlib.Path(os.path.join(tmp_path, 'analysis', 'validation'))
+        folder.mkdir(parents = True)
+
+        pathlib.Path(os.path.join(folder, 'mde.json')).write_text(json.dumps({'test': {'effect': 0.05}, 'external': {'effect': 0.04}}), encoding = 'utf-8')
+
+        monkeypatch.chdir(tmp_path)
+        monkeypatch.setenv('CXRGAZE_DATASET_DIRECTORY', str(tmp_path))
+        monkeypatch.setenv('CXRGAZE_COHORT_DIRECTORY', str(tmp_path))
+        monkeypatch.setenv('CXRGAZE_CACHE_DIRECTORY', str(tmp_path))
+        monkeypatch.setenv('CXRGAZE_OUTPUT_DIRECTORY', str(tmp_path))
+        monkeypatch.setattr(cxrgaze.bootstrap, 'REPLICATES', 5)
+
+        assert cxrgaze.terminal.main(['analyse', 'test']) == 0
+
+        lines = capsys.readouterr().out.splitlines()
+
+        with pathlib.Path(os.path.join(tmp_path, 'analysis', 'test', 'hypotheses.csv')).open(encoding = 'utf-8', newline = '') as file: rows = list(csv.DictReader(file))
+
+        assert lines[-4:] == [
+            'H1 paired - matched: lesion-prior AUC. +0.100 (+0.100 to +0.100), confirmatory, success, above the minimum detectable effect (0.050)',
+            'H2 paired - shuffled: lesion-prior AUC. +0.100 (+0.100 to +0.100), confirmatory, success, above the minimum detectable effect (0.050)',
+            'H3 paired - averaged: lesion-prior AUC. +0.100 (+0.100 to +0.100), confirmatory, success, above the minimum detectable effect (0.050)',
+            'secondary paired - matched, Lung nodule or mass: AUROC. +0.000 (+0.000 to +0.000), secondary, no success'
+        ]
+
+        assert [row['hypothesis'] for row in rows] == ['H1', 'H2', 'H3', 'secondary']
+
+    def test_effect(
+        self,
+        tmp_path: pathlib.Path,
+        monkeypatch: pytest.MonkeyPatch,
+        capsys: pytest.CaptureFixture[str]
+    ) -> None:
+
+        record(tmp_path, 'external')
+
+        monkeypatch.chdir(tmp_path)
+        monkeypatch.setenv('CXRGAZE_DATASET_DIRECTORY', str(tmp_path))
+        monkeypatch.setenv('CXRGAZE_COHORT_DIRECTORY', str(tmp_path))
+        monkeypatch.setenv('CXRGAZE_CACHE_DIRECTORY', str(tmp_path))
+        monkeypatch.setenv('CXRGAZE_OUTPUT_DIRECTORY', str(tmp_path))
+
+        assert cxrgaze.terminal.main(['analyse', 'external']) == 1
+
+        output = capsys.readouterr()
+
+        assert output.out == ''
+        assert output.err == 'ERROR: analysis/validation/mde.json is missing; run cxrgaze analyse validation first\n'
 
     def test_rows(
         self,

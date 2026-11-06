@@ -14,6 +14,15 @@ INDICES = numpy.array([0, 0, 5], dtype = numpy.intp)
 
 WEIGHTS = numpy.array([[1, 1, 1], [3, 1, 0]], dtype = numpy.int64)
 
+VERDICTS = [
+    (0.02, 0.05, 'above the minimum detectable effect'),
+    (0.005, 0.02, 'detected, size unresolved'),
+    (0.002, 0.008, 'detected, below the minimum detectable effect'),
+    (-0.03, -0.01, 'harm'),
+    (-0.004, 0.006, 'no effect as large as the minimum detectable effect'),
+    (-0.004, 0.02, 'inconclusive')
+]
+
 def test_bootstrap_draw_totals() -> None:
 
     draws = cxrgaze.bootstrap.draw(5, 3, 7, generator = numpy.random.default_rng(0))
@@ -115,3 +124,14 @@ def test_bootstrap_detection_scales() -> None:
     detection = cxrgaze.bootstrap.detect(replicates, [0, 1], [1.0, 0.5])
 
     assert dataclasses.astuple(detection) == pytest.approx((multiplier * 0.025, 0.025, 0.025, 0.0))
+
+@pytest.mark.parametrize(('lower', 'upper', 'verdict'), VERDICTS)
+def test_bootstrap_verdict_positions(
+    lower: float,
+    upper: float,
+    verdict: str
+) -> None:
+
+    summary = cxrgaze.bootstrap.Summary(estimate = (lower + upper) / 2, lower = lower, upper = upper, error = 0.0, patients = 0.0, seeds = 0.0)
+
+    assert cxrgaze.bootstrap.judge(summary, 0.01) == verdict

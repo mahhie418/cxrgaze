@@ -223,6 +223,35 @@ def difference(
 
     return Replicates(estimate = first.estimate - second.estimate, both = first.both - second.both, patients = first.patients - second.patients, seeds = first.seeds - second.seeds)
 
+def judge(
+    summary: Summary,
+    effect: float
+) -> str:
+
+    """Judges a contrast by where its interval lies against zero and the minimum detectable effect.
+
+    Args:
+        summary: Summary of the contrast on a test set.
+        effect: Minimum detectable effect of the contrast on that set (see detect).
+
+    Returns:
+        'above the minimum detectable effect' when the lower limit exceeds the
+        effect; 'detected, size unresolved' when the lower limit exceeds zero
+        and the interval holds the effect; 'detected, below the minimum
+        detectable effect' when the lower limit exceeds zero and the upper
+        limit is below the effect; 'harm' when the upper limit is below zero;
+        'no effect as large as the minimum detectable effect' when the
+        interval holds zero and its upper limit is below the effect; and
+        'inconclusive' otherwise.
+    """
+
+    if summary.lower > effect: return 'above the minimum detectable effect'
+    if summary.lower > 0: return 'detected, size unresolved' if summary.upper >= effect else 'detected, below the minimum detectable effect'
+    if summary.upper < 0: return 'harm'
+    if summary.upper < effect: return 'no effect as large as the minimum detectable effect'
+
+    return 'inconclusive'
+
 def summarise(
     replicates: Replicates,
     columns: collections.abc.Sequence[int]
