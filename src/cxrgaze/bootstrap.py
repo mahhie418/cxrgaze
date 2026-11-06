@@ -2,6 +2,8 @@
 
 import collections.abc
 import dataclasses
+import math
+import statistics
 
 import numpy
 import numpy.random
@@ -16,6 +18,10 @@ REPLICATES = 10000
 
 # Coverage of the percentile intervals: two-sided, at the usual significance level of 0.05.
 COVERAGE = 0.95
+
+# Power at which a test set finds a contrast of its minimum detectable effect: the conventional
+# 80 % (Cohen, Statistical Power Analysis for the Behavioral Sciences, 1988).
+POWER = 0.8
 
 @dataclasses.dataclass(frozen = True, kw_only = True, slots = True)
 class Draws:
@@ -64,6 +70,24 @@ class Summary:
     estimate: float
     lower: float
     upper: float
+    error: float
+    patients: float
+    seeds: float
+
+@dataclasses.dataclass(frozen = True, kw_only = True, slots = True)
+class Detection:
+
+    """Minimum detectable effect of a contrast on a test set.
+
+    Attributes:
+        effect: Smallest true contrast that a two-sided test at the level of
+                COVERAGE finds with probability POWER.
+        error: Standard error that the contrast is expected to have on the test set.
+        patients: Its part from the patients, scaled from validation.
+        seeds: Its part from the training seeds, as on validation.
+    """
+
+    effect: float
     error: float
     patients: float
     seeds: float
@@ -221,6 +245,43 @@ def summarise(
     limits = numpy.percentile(both, (50 * (1 - COVERAGE), 50 * (1 + COVERAGE)))
 
     return Summary(estimate = float(_macro(replicates.estimate, columns)[0]), lower = float(limits[0]), upper = float(limits[1]), error = float(numpy.std(both, ddof = 1)), patients = float(numpy.std(_macro(replicates.patients, columns), ddof = 1)), seeds = float(numpy.std(_macro(replicates.seeds, columns), ddof = 1)))
+
+def detect(
+    replicates: Replicates,
+    columns: collections.abc.Sequence[int],
+    scales: collections.abc.Sequence[float]
+) -> Detection:
+
+    """Computes the minimum detectable effect of a contrast on a test set from its validation replicates.
+
+    The effect is the standard error times the sum of the standard normal
+    quantiles at 1 - (1 - COVERAGE) / 2 and at POWER, about 2.8 (Bloom,
+    Evaluation Review 1995). The part of the error from the patients comes
+    from the replicates with only patients drawn: each disease's deviations
+    are scaled by the square root of its pairs on validation over those on
+    the test set, since the standard error of a mean falls with the square
+    root of its count, before the mean over the diseases. The part from the
+    seeds stays as on validation, since the test set is scored with the same
+    seeds. Replicates without pairs of one of the diseases are left out.
+
+    Args:
+        replicates: Validation averages of the contrast (see difference).
+        columns: Indices in cxrgaze.labels.DISEASES of the diseases that both sets have pairs of.
+        scales: Square root of the validation pairs over the test pairs of each of those diseases.
+
+    Returns:
+        The minimum detectable effect.
+    """
+
+    selected = replicates.patients[:, list(columns)]
+    kept = selected[~numpy.isnan(selected).any(axis = 1)]
+    patients = float(numpy.std(((kept - kept.mean(axis = 0)) * numpy.array(scales)).mean(axis = 1), ddof = 1))
+
+    seeds = float(numpy.std(_macro(replicates.seeds, columns), ddof = 1))
+    error = math.hypot(patients, seeds)
+    normal = statistics.NormalDist()
+
+    return Detection(effect = (normal.inv_cdf(1 - (1 - COVERAGE) / 2) + normal.inv_cdf(POWER)) * error, error = error, patients = patients, seeds = seeds)
 
 def _combine(
     values: numpy.typing.NDArray[numpy.float64],

@@ -6,6 +6,7 @@ import collections.abc
 import concurrent.futures
 import csv
 import dataclasses
+import datetime
 import functools
 import itertools
 import json
@@ -84,16 +85,20 @@ _METRICS = ('auc', 'pa', 'box', 'outside', 'plain', *(f'iou {threshold:g}' for t
 # Pairs per scoring task of the process pool, so that a task carries a few megabytes.
 _CHUNK = 16
 
-# Folder of the analyses under the output directory.
+# Folder of the analyses under the output directory, and the record of the minimum detectable
+# effect that the analysis of validation writes and the evaluation of each test set requires.
 _ANALYSIS = 'analysis'
+_EFFECT = 'mde.json'
 
-# Contrasts that the analyse command reports, each a map source minus another: the paired arm
-# against the arms whose gaze is not the image's own, each gaze arm against the gaze-free arm,
-# and the paired arm against the static gaze priors.
+# Hypotheses on each test set in their fixed order, each a map source minus another: the paired
+# arm against the matched, the shuffled and the averaged arms. The first gives the minimum
+# detectable effect.
+_HYPOTHESES = (('paired', 'matched'), ('paired', 'shuffled'), ('paired', 'averaged'))
+
+# Contrasts that the analyse command reports: the hypotheses, each gaze arm against the gaze-free
+# arm, and the paired arm against the static gaze priors.
 _CONTRASTS = (
-    ('paired', 'matched'),
-    ('paired', 'shuffled'),
-    ('paired', 'averaged'),
+    *_HYPOTHESES,
     ('paired', 'free'),
     ('shuffled', 'free'),
     ('matched', 'free'),
@@ -154,7 +159,7 @@ def _build() -> argparse.ArgumentParser:
     checking = commands.add_parser('check', help = 'check the padding, the augmentation and a provisional model')
     checking.set_defaults(handler = _check)
     evaluation = commands.add_parser('evaluate', help = 'score the main runs and the static maps on validation or on a test set')
-    evaluation.add_argument('target', choices = _TARGETS, help = 'validation, the REFLACX test (test) or the VinDr-CXR test (external); each test set once, after validation')
+    evaluation.add_argument('target', choices = _TARGETS, help = 'validation, the REFLACX test (test) or the VinDr-CXR test (external); each test set once, after the analysis of validation')
     evaluation.set_defaults(handler = _evaluate)
     analysis = commands.add_parser('analyse', help = 'bootstrap the scores of an evaluation into means and contrasts with intervals')
     analysis.add_argument('target', choices = _TARGETS, help = 'validation, the REFLACX test (test) or the VinDr-CXR test (external), once evaluated')
@@ -173,8 +178,9 @@ def _analyse(
         records = list(csv.DictReader(_read(output, namespace.target, _ROWS, 'pairs.csv').splitlines()))
         outcomes = list(csv.DictReader(_read(output, namespace.target, _ROWS, 'predictions.csv').splitlines()))
         thresholds = {str(label): float(value) for label, value in json.loads(_read(output, 'validation', _THRESHOLDS))['iou'].items()}
+        tallies = {target: collections.Counter(pair.disease for pair in _gather(settings, target)[2] if pair.certainty in (cxrgaze.labels.THRESHOLD, None)) for target in _TARGETS[1:]} if namespace.target == 'validation' else {}
 
-    except (cxrgaze.configuration.ConfigurationError, cxrgaze.evaluation.EvaluationError) as error:
+    except (cxrgaze.configuration.ConfigurationError, cxrgaze.evaluation.EvaluationError, cxrgaze.reflacx.REFLACXError, cxrgaze.split.SplitError, cxrgaze.attributes.MIMICError, cxrgaze.vindrcxr.VinDrCXRError) as error:
 
         print(f'ERROR: {error}', file = sys.stderr)
 
@@ -182,12 +188,16 @@ def _analyse(
 
     patients = sorted({row['patient'] for row in outcomes})
     draws = cxrgaze.bootstrap.draw(len(patients), len(_SEEDS), cxrgaze.bootstrap.REPLICATES, generator = numpy.random.default_rng(_SEED))
-    rows = _estimates(_localisation(records, patients, draws, thresholds) | _discrimination(outcomes, patients, draws))
+    averages = _localisation(records, patients, draws, thresholds) | _discrimination(outcomes, patients, draws)
+    rows = _estimates(averages)
     primary = str(cxrgaze.labels.THRESHOLD) if any(row['certainty'] for row in records) else ''
 
     directory = pathlib.Path(os.path.join(output, _ANALYSIS, namespace.target))
     directory.mkdir(parents = True, exist_ok = True)
+
     _write(pathlib.Path(os.path.join(directory, 'estimates.csv')), rows)
+
+    detections = _detect(directory, averages, records, tallies) if tallies else {}
 
     print(f'{_ANALYSIS}/{namespace.target}: {len(patients)} patients, {len(_SEEDS)} seeds, {cxrgaze.bootstrap.REPLICATES} replicates (seed {_SEED}), intervals at {cxrgaze.bootstrap.COVERAGE:.0%}')
     print()
@@ -197,6 +207,11 @@ def _analyse(
         summaries = [f'{'AUROC.' if row['metric'] == 'auroc' else 'lesion-prior AUC.'} {row['estimate']:+.3f} ({row['lower']:+.3f} to {row['upper']:+.3f}), SE. {row['error']:.3f} (patients {row['patients']:.3f}, seeds {row['seeds']:.3f})' for row in rows if (row['estimand'], row['checkpoint']) == (estimand, checkpoint) and row['metric'] in ('auc', 'auroc') and row['certainty'] in (primary, '') and not row['disease'] and not row['excluded']]
 
         print(f'{estimand}, {checkpoint}: {'; '.join(summaries)}')
+
+    if detections:
+
+        print()
+        print(f'minimum detectable effect of {' - '.join(_HYPOTHESES[0])} at {cxrgaze.bootstrap.POWER:.0%} power: {', '.join(f'{target} {detection.effect:.3f} (SE. {detection.error:.3f}: patients {detection.patients:.3f}, seeds {detection.seeds:.3f})' for target, detection in detections.items())}')
 
     return 0
 
@@ -482,6 +497,36 @@ def _cut(
 
     print(f'fixations cut by the crop: {outside} of {len(shown)} on the image in {len(heatmaps)} train readings, mean {numpy.mean(losses):.1%} of each gaze heatmap')
 
+def _detect(
+    directory: pathlib.Path,
+    averages: dict[tuple[str, str, str, str], cxrgaze.bootstrap.Replicates],
+    records: list[dict[str, str]],
+    tallies: dict[str, collections.Counter[str]]
+) -> dict[str, cxrgaze.bootstrap.Detection]:
+
+    first, second = _HYPOTHESES[0]
+    certainty = str(cxrgaze.labels.THRESHOLD)
+    contrast = cxrgaze.bootstrap.difference(averages[first, 'model', certainty, 'auc'], averages[second, 'model', certainty, 'auc'])
+    pairs = collections.Counter(disease for _, _, disease, level in dict.fromkeys((row['sample'], row['patient'], row['disease'], row['certainty']) for row in records) if level == certainty)
+    summary = cxrgaze.bootstrap.summarise(contrast, [cxrgaze.labels.DISEASES.index(label) for label in pairs])
+    detections = {target: cxrgaze.bootstrap.detect(contrast, [index for index, label in enumerate(cxrgaze.labels.DISEASES) if counts[label] and pairs[label]], [math.sqrt(pairs[label] / counts[label]) for label in cxrgaze.labels.DISEASES if counts[label] and pairs[label]]) for target, counts in tallies.items()}
+
+    record = {
+        'time': datetime.datetime.now(datetime.UTC).astimezone().isoformat(timespec = 'seconds'),
+        'contrast': f'{first} - {second}',
+        'metric': 'auc',
+        'checkpoint': 'model',
+        'certainty': certainty,
+        'coverage': cxrgaze.bootstrap.COVERAGE,
+        'power': cxrgaze.bootstrap.POWER,
+        'validation': {'pairs': dict(pairs), 'error': summary.error, 'patients': summary.patients, 'seeds': summary.seeds},
+        **{target: {'pairs': dict(tallies[target]), **dataclasses.asdict(detection)} for target, detection in detections.items()}
+    }
+
+    pathlib.Path(os.path.join(directory, _EFFECT)).write_text(json.dumps(record, indent = 2), encoding = 'utf-8')
+
+    return detections
+
 def _diagnose(
     directory: pathlib.Path,
     samples: list[cxrgaze.evaluation.Sample],
@@ -688,6 +733,7 @@ def _limits(
     path = pathlib.Path(os.path.join(output, _EVALUATION, 'validation', _THRESHOLDS))
 
     if not path.is_file(): raise cxrgaze.evaluation.EvaluationError(f'{_THRESHOLDS} of the validation is missing; run cxrgaze evaluate validation first')
+    if not pathlib.Path(os.path.join(output, _ANALYSIS, 'validation', _EFFECT)).is_file(): raise cxrgaze.evaluation.EvaluationError(f'{_ANALYSIS}/validation/{_EFFECT} is missing; run cxrgaze analyse validation first')
 
     record = json.loads(path.read_text(encoding = 'utf-8'))
     thresholds = {label: float(value) for label, value in record['iou'].items()}

@@ -1,4 +1,5 @@
 import dataclasses
+import statistics
 
 import numpy
 import pytest
@@ -99,3 +100,18 @@ def test_bootstrap_summary_absence() -> None:
     summary = cxrgaze.bootstrap.summarise(replicates, [0])
 
     assert dataclasses.astuple(summary) == pytest.approx((0.2, 0.105, 0.295, numpy.std([0.1, 0.3], ddof = 1), numpy.std([0.1, 0.3], ddof = 1), 0.0))
+
+def test_bootstrap_detection_scales() -> None:
+
+    replicates = cxrgaze.bootstrap.Replicates(
+        estimate = numpy.zeros((1, 2)),
+        both = numpy.zeros((4, 2)),
+        patients = numpy.array([[0.1, 0.3], [0.3, 0.1], [0.2, 0.2], [numpy.nan, 0.4]]),
+        seeds = numpy.full((4, 2), 0.05)
+    )
+
+    multiplier = statistics.NormalDist().inv_cdf(0.975) + statistics.NormalDist().inv_cdf(0.8)
+
+    detection = cxrgaze.bootstrap.detect(replicates, [0, 1], [1.0, 0.5])
+
+    assert dataclasses.astuple(detection) == pytest.approx((multiplier * 0.025, 0.025, 0.025, 0.0))
