@@ -265,7 +265,9 @@ def summarise(
     """Summarises the mean over some primary diseases of a map source's averages, or of a contrast.
 
     A disease without pairs in a replicate drops out of that replicate's mean,
-    and a replicate without pairs of any of the diseases drops out of the summary.
+    and a replicate without pairs of any of the diseases drops out of the
+    summary. Without any replicate left, as for a small subgroup or a disease
+    that lacks positives or negatives, the summary is NaN throughout.
 
     Args:
         replicates: Averages of a map source, or a difference of two.
@@ -276,6 +278,9 @@ def summarise(
     """
 
     both = _macro(replicates.both, columns)
+
+    if not both.size: return Summary(estimate = math.nan, lower = math.nan, upper = math.nan, error = math.nan, patients = math.nan, seeds = math.nan)
+
     limits = numpy.percentile(both, (50 * (1 - COVERAGE), 50 * (1 + COVERAGE)))
 
     return Summary(estimate = float(_macro(replicates.estimate, columns)[0]), lower = float(limits[0]), upper = float(limits[1]), error = float(numpy.std(both, ddof = 1)), patients = float(numpy.std(_macro(replicates.patients, columns), ddof = 1)), seeds = float(numpy.std(_macro(replicates.seeds, columns), ddof = 1)))

@@ -141,6 +141,37 @@ def measure(
 
     return [cxrgaze.localisation.score(explanation, pair.mask, pair.region, pair.priors, pair.frequency) for pair, explanation in zip(pairs, explanations, strict = True)]
 
+def describe(
+    mask: numpy.typing.NDArray[numpy.bool],
+    region: numpy.typing.NDArray[numpy.bool],
+    prior: numpy.typing.NDArray[numpy.float64],
+    *,
+    members: int | None = None
+) -> tuple[float, float]:
+
+    """Describes a reference mask by its size and by how typical its location is.
+
+    The size is the share of the image region that the mask covers. The
+    typicality is the mean of the disease's lesion prior inside the mask. When
+    the mask is one of those the prior averages, its own share is first taken
+    out, so that a training mask is described as a held-out one would be: a
+    prior scores its own masks higher than new ones.
+
+    Args:
+        mask: Reference mask on the square grid.
+        region: Pixels of the grid on the image (cxrgaze.geometry.region).
+        prior: Mean normalised mask of the disease (cxrgaze.priors.lesion).
+        members: Number of masks that the prior averages when the mask is one
+                 of them; None when it is not.
+
+    Returns:
+        The size and the typicality.
+    """
+
+    if members is not None: prior = (prior * members - mask / mask.sum()) / (members - 1)
+
+    return float(mask.sum() / region.sum()), float(prior[mask].mean())
+
 def merge[Key](
     pairs: collections.abc.Sequence[Pair],
     scores: collections.abc.Mapping[Key, collections.abc.Sequence[collections.abc.Mapping[str, float]]]

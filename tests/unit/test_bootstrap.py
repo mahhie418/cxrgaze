@@ -119,6 +119,12 @@ def test_bootstrap_summary_absence() -> None:
 
     assert dataclasses.astuple(summary) == pytest.approx((0.2, 0.105, 0.295, numpy.std([0.1, 0.3], ddof = 1), numpy.std([0.1, 0.3], ddof = 1), 0.0))
 
+def test_bootstrap_summary_emptiness() -> None:
+
+    replicates = cxrgaze.bootstrap.Replicates(estimate = numpy.full((1, 2), numpy.nan), both = numpy.full((3, 2), numpy.nan), patients = numpy.full((3, 2), numpy.nan), seeds = numpy.full((3, 2), numpy.nan))
+
+    assert numpy.isnan(dataclasses.astuple(cxrgaze.bootstrap.summarise(replicates, [0, 1]))).all()
+
 def test_bootstrap_detection_scales() -> None:
 
     replicates = cxrgaze.bootstrap.Replicates(

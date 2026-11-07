@@ -128,3 +128,14 @@ def test_evaluation_map_collection() -> None:
     assert means[0] == pytest.approx({'auc': 0.3, 'pa': 0.5})
     assert means[2] == pytest.approx({'auc': 0.9})
     assert numpy.isnan(list(means[1].values())).all()
+
+def test_evaluation_mask_description() -> None:
+
+    mask = numpy.zeros((4, 4), dtype = numpy.bool)
+    mask[1, 1:3] = True
+
+    prior = numpy.full((4, 4), 1 / 16)
+    prior[1, 1:3] = 0.25
+
+    assert cxrgaze.evaluation.describe(mask, numpy.ones((4, 4), dtype = numpy.bool), prior) == pytest.approx((0.125, 0.25))
+    assert cxrgaze.evaluation.describe(mask, numpy.ones((4, 4), dtype = numpy.bool), prior, members = 2) == pytest.approx((0.125, 0.0))

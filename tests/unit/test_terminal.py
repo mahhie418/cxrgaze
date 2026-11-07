@@ -518,10 +518,13 @@ class TestTerminalCommandAnalyse:
 
     def test_hypotheses(
         self,
+        dataset: pathlib.Path,
         tmp_path: pathlib.Path,
         monkeypatch: pytest.MonkeyPatch,
         capsys: pytest.CaptureFixture[str]
     ) -> None:
+
+        for reading in cxrgaze.reflacx.read(dataset): cv2.imwrite(str(cxrgaze.reflacx.locate(dataset, reading)), numpy.zeros((reading.height, reading.width), dtype = numpy.uint8))
 
         record(tmp_path, 'test')
 
@@ -531,11 +534,16 @@ class TestTerminalCommandAnalyse:
         pathlib.Path(os.path.join(folder, 'mde.json')).write_text(json.dumps({'test': {'effect': 0.05}, 'external': {'effect': 0.04}}), encoding = 'utf-8')
 
         monkeypatch.chdir(tmp_path)
-        monkeypatch.setenv('CXRGAZE_DATASET_DIRECTORY', str(tmp_path))
+        monkeypatch.setenv('CXRGAZE_DATASET_DIRECTORY', str(dataset))
         monkeypatch.setenv('CXRGAZE_COHORT_DIRECTORY', str(tmp_path))
         monkeypatch.setenv('CXRGAZE_CACHE_DIRECTORY', str(tmp_path))
         monkeypatch.setenv('CXRGAZE_OUTPUT_DIRECTORY', str(tmp_path))
         monkeypatch.setattr(cxrgaze.bootstrap, 'REPLICATES', 5)
+
+        assert cxrgaze.terminal.main(['convert']) == 0
+        assert cxrgaze.terminal.main(['resize']) == 0
+
+        capsys.readouterr()
 
         assert cxrgaze.terminal.main(['analyse', 'test']) == 0
 
