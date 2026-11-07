@@ -8,6 +8,7 @@ import numpy.typing
 
 import cxrgaze.labels
 import cxrgaze.localisation
+import cxrgaze.reflacx
 
 class EvaluationError(Exception):
 
@@ -70,6 +71,29 @@ class Lesions:
     frequencies: dict[int, dict[str, numpy.typing.NDArray[numpy.float64]]]
     alternatives: dict[str, dict[str, numpy.typing.NDArray[numpy.float64]]]
 
+def agree(
+    readings: collections.abc.Sequence[cxrgaze.reflacx.Reading],
+    label: str,
+    certainty: int
+) -> bool:
+
+    """Decides whether the readings of one image make it positive for a primary disease.
+
+    The image is positive when more than half of its readings give the
+    disease at least the certainty: a majority vote, as the VinDr-CXR authors
+    count their training labels over three readers (Nguyen et al., Sci Data 2022).
+
+    Args:
+        readings: Readings of one image, one by each radiologist.
+        label: Primary disease.
+        certainty: Smallest certainty that counts.
+
+    Returns:
+        Whether the image is positive.
+    """
+
+    return sum((reading.certainties[label] or 0) >= certainty for reading in readings) * 2 > len(readings)
+
 def weigh(
     lesions: Lesions,
     disease: str,
@@ -115,6 +139,31 @@ def measure(
     """
 
     return [cxrgaze.localisation.score(explanation, pair.mask, pair.region, pair.priors, pair.frequency) for pair, explanation in zip(pairs, explanations, strict = True)]
+
+def merge[Key](
+    pairs: collections.abc.Sequence[Pair],
+    scores: collections.abc.Mapping[Key, collections.abc.Sequence[collections.abc.Mapping[str, float]]]
+) -> tuple[list[Pair], dict[Key, list[dict[str, float]]]]:
+
+    """Averages the scores of the pairs that share an image, a disease and a certainty.
+
+    On the multi-reader phases each radiologist who marked a disease gives a
+    pair with their own mask, and the mean over them scores a map against the
+    readers. On the other sets every pair stands alone and keeps its scores.
+
+    Args:
+        pairs: Pairs of the evaluation set.
+        scores: Scores of each pair (see measure) for each map source.
+
+    Returns:
+        The first pair of each group, and the mean scores of each group for
+        each map source, in the order of the groups' first pairs.
+    """
+
+    keys = [(pair.sample, pair.disease, pair.certainty) for pair in pairs]
+    groups = [[index for index, key in enumerate(keys) if key == group] for group in dict.fromkeys(keys)]
+
+    return [pairs[group[0]] for group in groups], {source: [{name: float(numpy.mean([values[member][name] for member in group])) for name in values[group[0]]} for group in groups] for source, values in scores.items()}
 
 def average(
     pairs: collections.abc.Sequence[Pair],

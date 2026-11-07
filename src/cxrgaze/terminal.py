@@ -65,9 +65,11 @@ _CHECKPOINTS = ('model', 'last')
 # before the external test: the arm, the weight and the seed of a pilot run.
 _PROVISIONAL = ('paired', _WEIGHT, 0)
 
-# Sets that the evaluate command scores: REFLACX validation, the REFLACX test and the
-# VinDr-CXR test.
-_TARGETS = ('validation', 'test', 'external')
+# Sets that the evaluate command scores: REFLACX validation, the REFLACX test, the VinDr-CXR test
+# and the images of the REFLACX phases that every radiologist read. The two test sets each get
+# their own minimum detectable effect.
+_TARGETS = ('validation', 'test', 'external', 'readers')
+_TESTS = ('test', 'external')
 
 # Folder of the evaluations under the output directory, its folder of per-image rows, which
 # never leave the server, and the thresholds that validation chooses for the test sets.
@@ -163,10 +165,10 @@ def _build() -> argparse.ArgumentParser:
     checking = commands.add_parser('check', help = 'check the padding, the augmentation and a provisional model')
     checking.set_defaults(handler = _check)
     evaluation = commands.add_parser('evaluate', help = 'score the main runs and the static maps on validation or on a test set')
-    evaluation.add_argument('target', choices = _TARGETS, help = 'validation, the REFLACX test (test) or the VinDr-CXR test (external); each test set once, after the analysis of validation')
+    evaluation.add_argument('target', choices = _TARGETS, help = 'validation, the REFLACX test (test), the VinDr-CXR test (external) or the REFLACX phases that every radiologist read (readers); each set but validation once, after the analysis of validation')
     evaluation.set_defaults(handler = _evaluate)
     analysis = commands.add_parser('analyse', help = 'bootstrap the scores of an evaluation into means and contrasts with intervals')
-    analysis.add_argument('target', choices = _TARGETS, help = 'validation, the REFLACX test (test) or the VinDr-CXR test (external), once evaluated')
+    analysis.add_argument('target', choices = _TARGETS, help = 'validation, the REFLACX test (test), the VinDr-CXR test (external) or the REFLACX phases that every radiologist read (readers), once evaluated')
     analysis.set_defaults(handler = _analyse)
 
     return parser
@@ -182,8 +184,8 @@ def _analyse(
         records = list(csv.DictReader(_read(output, namespace.target, _ROWS, 'pairs.csv').splitlines()))
         outcomes = list(csv.DictReader(_read(output, namespace.target, _ROWS, 'predictions.csv').splitlines()))
         thresholds = {str(label): float(value) for label, value in json.loads(_read(output, 'validation', _THRESHOLDS))['iou'].items()}
-        tallies = {target: collections.Counter(pair.disease for pair in _gather(settings, target)[2] if pair.certainty in (cxrgaze.labels.THRESHOLD, None)) for target in _TARGETS[1:]} if namespace.target == 'validation' else {}
-        effects = {} if namespace.target == 'validation' else _effect(output)
+        tallies = {target: collections.Counter(pair.disease for pair in _gather(settings, target)[2] if pair.certainty in (cxrgaze.labels.THRESHOLD, None)) for target in _TESTS} if namespace.target == 'validation' else {}
+        effects = _effect(output) if namespace.target in _TESTS else {}
 
     except (cxrgaze.configuration.ConfigurationError, cxrgaze.evaluation.EvaluationError, cxrgaze.reflacx.REFLACXError, cxrgaze.split.SplitError, cxrgaze.attributes.MIMICError, cxrgaze.vindrcxr.VinDrCXRError) as error:
 
@@ -620,7 +622,7 @@ def _effect(
 
     record = json.loads(path.read_text(encoding = 'utf-8'))
 
-    return {target: float(record[target]['effect']) for target in _TARGETS[1:]}
+    return {target: float(record[target]['effect']) for target in _TESTS}
 
 def _estimates(
     averages: dict[tuple[str, str, str, str], cxrgaze.bootstrap.Replicates]
@@ -677,6 +679,7 @@ def _evaluate(
 
         for name, explanations in _track(statics.items(), 'Scoring static maps', total = len(statics)): scores[name, None, None] = _score(executor, pairs, explanations)
 
+    pairs, scores = cxrgaze.evaluation.merge(pairs, scores)
     directory = pathlib.Path(os.path.join(settings.cxrgaze_output_directory, _EVALUATION, namespace.target))
     _record(directory, samples, pairs, scores, predictions)
     thresholds, localisation = _localise(directory, pairs, scores, limits)
@@ -709,7 +712,7 @@ def _gather(
     readings = cxrgaze.reflacx.read(dataset)
     splits = cxrgaze.split.assign(readings, generator = numpy.random.default_rng(cxrgaze.split.SEED))
     train = [reading for reading in readings if splits.get(reading.reading) == 'train']
-    members = [reading for reading in readings if splits.get(reading.reading) == target]
+    members = [reading for reading in readings if (reading.phase != cxrgaze.reflacx.MAIN if target == 'readers' else splits.get(reading.reading) == target)]
     ellipses = {reading.reading: cxrgaze.ellipses.read(dataset, reading) for reading in _track([*train, *members], 'Reading ellipses')}
     fixations = {reading.reading: cxrgaze.fixations.read(dataset, reading) for reading in _track(train, 'Reading fixations') if reading.gaze}
     attributes = cxrgaze.attributes.read(dataset, train)
@@ -721,6 +724,10 @@ def _gather(
         radiographs = cxrgaze.vindrcxr.describe(dataset, cxrgaze.vindrcxr.read(folder))
         alternatives['box'] = cxrgaze.priors.box([radiograph for radiograph in radiographs if radiograph.split == 'train'], cxrgaze.boxes.read(dataset, 'train'))
         samples, images, pairs = _vindrcxr(folder, [radiograph for radiograph in radiographs if radiograph.split == 'test'], cxrgaze.boxes.read(dataset, 'test'), _lesions(train, ellipses, alternatives))
+
+    elif target == 'readers':
+
+        samples, images, pairs = _readers(pathlib.Path(os.path.join(settings.cxrgaze_cache_directory, cxrgaze.reflacx.FOLDER)), members, ellipses, _lesions(train, ellipses, alternatives))
 
     else:
 
@@ -891,6 +898,32 @@ def _read(
     if not path.is_file(): raise cxrgaze.evaluation.EvaluationError(f'{'/'.join((_EVALUATION, target, *names))} is missing; run cxrgaze evaluate {target} first')
 
     return path.read_text(encoding = 'utf-8')
+
+def _readers(
+    cache: pathlib.Path,
+    readings: list[cxrgaze.reflacx.Reading],
+    ellipses: dict[str, list[cxrgaze.ellipses.Ellipse]],
+    lesions: cxrgaze.evaluation.Lesions
+) -> tuple[list[cxrgaze.evaluation.Sample], numpy.typing.NDArray[numpy.uint8], list[cxrgaze.evaluation.Pair]]:
+
+    groups = [[reading for reading in readings if reading.image == image] for image in dict.fromkeys(reading.image for reading in readings)]
+    samples = [cxrgaze.evaluation.Sample(sample = group[0].image, patient = group[0].patient, labels = tuple(cxrgaze.evaluation.agree(group, label, cxrgaze.labels.THRESHOLD) for label in cxrgaze.labels.DISEASES)) for group in groups]
+    images = numpy.stack([cxrgaze.reflacx.fetch(cache, group[0]) for group in _track(groups, 'Reading images')])
+    pairs = []
+
+    for index, group in enumerate(_track(groups, 'Drawing masks')):
+
+        region = cxrgaze.geometry.region(group[0].width, group[0].height)
+
+        for certainty, label in itertools.product(_CERTAINTIES, cxrgaze.labels.DISEASES):
+
+            if not cxrgaze.evaluation.agree(group, label, certainty): continue
+
+            priors, frequency = cxrgaze.evaluation.weigh(lesions, label, certainty)
+            masks = [mask for reading in group if (reading.certainties[label] or 0) >= certainty and (mask := cxrgaze.ellipses.draw(ellipses[reading.reading], label, reading, certainty = certainty)).any()]
+            pairs.extend(cxrgaze.evaluation.Pair(sample = index, disease = label, certainty = certainty, mask = mask, region = region, priors = priors, frequency = frequency) for mask in masks)
+
+    return samples, images, pairs
 
 def _record(
     directory: pathlib.Path,
