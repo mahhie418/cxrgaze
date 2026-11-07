@@ -139,13 +139,18 @@ def mean(
 
     Returns:
         The mean of each disease under each seed in each replicate, with shape
-        (replicates, seeds, diseases); NaN for a disease whose pairs a replicate leaves out.
+        (replicates, seeds, diseases); NaN for a disease whose pairs a
+        replicate leaves out. A pair without a score (NaN), such as the human
+        reference of a reader whose image has no other reading with gaze, is
+        left out of the mean.
     """
 
+    present = ~numpy.isnan(scores)
     members = numpy.eye(len(cxrgaze.labels.DISEASES))[diseases]
-    products = (scores.T[:, :, numpy.newaxis] * members[:, numpy.newaxis, :]).reshape(len(diseases), -1)
+    products = (numpy.where(present, scores, 0.0).T[:, :, numpy.newaxis] * members[:, numpy.newaxis, :]).reshape(len(diseases), -1)
+    counts = (present.T[:, :, numpy.newaxis] * members[:, numpy.newaxis, :]).reshape(len(diseases), -1)
     sums = (weights @ products).reshape(len(weights), len(scores), len(cxrgaze.labels.DISEASES))
-    totals = (weights @ members)[:, numpy.newaxis, :]
+    totals = (weights @ counts).reshape(len(weights), len(scores), len(cxrgaze.labels.DISEASES))
 
     return numpy.divide(sums, totals, out = numpy.full(sums.shape, numpy.nan), where = totals > 0)
 

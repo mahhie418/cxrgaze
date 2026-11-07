@@ -2,6 +2,7 @@
 
 import collections.abc
 import dataclasses
+import math
 
 import numpy
 import numpy.typing
@@ -163,7 +164,32 @@ def merge[Key](
     keys = [(pair.sample, pair.disease, pair.certainty) for pair in pairs]
     groups = [[index for index, key in enumerate(keys) if key == group] for group in dict.fromkeys(keys)]
 
-    return [pairs[group[0]] for group in groups], {source: [{name: float(numpy.mean([values[member][name] for member in group])) for name in values[group[0]]} for group in groups] for source, values in scores.items()}
+    return [pairs[group[0]] for group in groups], {source: [{name: _mean([values[member][name] for member in group]) for name in values[group[0]]} for group in groups] for source, values in scores.items()}
+
+def collect(
+    indices: collections.abc.Sequence[int],
+    scores: collections.abc.Sequence[collections.abc.Mapping[str, float]],
+    count: int
+) -> list[dict[str, float]]:
+
+    """Averages the scores of several maps of each pair, such as the gaze heatmaps of the other readers of its image.
+
+    Args:
+        indices: Index of the pair of each map.
+        scores: Scores of each map against its pair (see measure).
+        count: Number of pairs.
+
+    Returns:
+        The mean scores of each pair, by the names that its maps have, such
+        as no pa at certainty 4; every name with NaN for a pair without maps.
+    """
+
+    names = list(dict.fromkeys(name for score in scores for name in score))
+    owned = {index: list(score) for index, score in zip(indices, scores, strict = True)}
+    totals = numpy.bincount(indices, minlength = count)
+    means = {name: numpy.divide(numpy.bincount(indices, weights = [score.get(name, math.nan) for score in scores], minlength = count), totals, out = numpy.full(count, numpy.nan), where = totals > 0) for name in names}
+
+    return [{name: float(means[name][position]) for name in owned.get(position, names)} for position in range(count)]
 
 def average(
     pairs: collections.abc.Sequence[Pair],
@@ -212,3 +238,11 @@ def choose(
     pooled = {label: [numpy.mean([mean[label][f'iou {threshold:g}'] for mean in means]) for threshold in cxrgaze.localisation.THRESHOLDS] for label in means[0]}
 
     return {label: cxrgaze.localisation.THRESHOLDS[int(numpy.argmax(values))] for label, values in pooled.items()}
+
+def _mean(
+    values: collections.abc.Sequence[float]
+) -> float:
+
+    kept = [value for value in values if not math.isnan(value)]
+
+    return float(numpy.mean(kept)) if kept else math.nan

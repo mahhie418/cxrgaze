@@ -112,3 +112,19 @@ def test_evaluation_pair_merging() -> None:
     assert [(item.disease, item.certainty) for item in merged] == [('Atelectasis', 3), ('Atelectasis', 4), ('Pneumothorax', 3)]
     assert [item['auc'] for item in means['paired', 1, 'model']] == pytest.approx([0.4, 0.9, 0.7])
     assert [item['auc'] for item in means['centre', None, None]] == pytest.approx([0.4, 0.1, 0.0])
+
+def test_evaluation_merging_gaps() -> None:
+
+    merged, means = cxrgaze.evaluation.merge([pair('Atelectasis', 3), pair('Atelectasis', 3), pair('Pneumothorax', 3)], {('human', None, None): [{'auc': 0.6}, {'auc': numpy.nan}, {'auc': numpy.nan}]})
+
+    assert len(merged) == 2
+    assert means['human', None, None][0]['auc'] == pytest.approx(0.6)
+    assert numpy.isnan(means['human', None, None][1]['auc'])
+
+def test_evaluation_map_collection() -> None:
+
+    means = cxrgaze.evaluation.collect([0, 0, 2], [{'auc': 0.2, 'pa': 1.0}, {'auc': 0.4, 'pa': 0.0}, {'auc': 0.9}], 3)
+
+    assert means[0] == pytest.approx({'auc': 0.3, 'pa': 0.5})
+    assert means[2] == pytest.approx({'auc': 0.9})
+    assert numpy.isnan(list(means[1].values())).all()

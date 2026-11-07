@@ -48,6 +48,15 @@ def test_bootstrap_mean_absence() -> None:
     assert numpy.isnan(means[1, :, 5]).all()
     assert numpy.isnan(means[:, :, 1]).all()
 
+def test_bootstrap_mean_gaps() -> None:
+
+    scores = numpy.array([[0.2, numpy.nan, 0.9]])
+
+    means = cxrgaze.bootstrap.mean(scores, INDICES, WEIGHTS)
+
+    assert means[:, 0, 0].tolist() == pytest.approx([0.2, 0.2])
+    assert means[0, 0, 5] == pytest.approx(0.9)
+
 def test_bootstrap_auroc_repetition() -> None:
 
     labels = numpy.array([[False, True], [True, False], [False, False], [True, True]])
