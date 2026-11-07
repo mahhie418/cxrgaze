@@ -4,12 +4,16 @@ import pytest
 
 import cxrgaze.evaluation
 import cxrgaze.labels
+import cxrgaze.reflacx
 
 CERTAINTIES = [
     (3, ['auc', 'pa'], 3),
     (4, ['auc'], 4),
     (None, ['auc', 'pa'], 3)
 ]
+
+MAJORITIES = [[5, 4, 3, 0, 0], [3]]
+MINORITIES = [[5, 4, 0, 0], [2, 2, 2]]
 
 def prior(
     value: float
@@ -23,6 +27,12 @@ def lesions() -> cxrgaze.evaluation.Lesions:
     frequencies = {certainty: {label: prior(certainty * 10) for label in cxrgaze.labels.DISEASES} for certainty in (3, 4)}
 
     return cxrgaze.evaluation.Lesions(means = means, frequencies = frequencies, alternatives = {'pa': {label: prior(1) for label in cxrgaze.labels.DISEASES}})
+
+def reading(
+    certainty: int
+) -> cxrgaze.reflacx.Reading:
+
+    return cxrgaze.reflacx.Reading(reading = 'xxx', phase = 1, patient = 'xxx', study = 'sxxx', image = 'xxx', width = 4, height = 4, partition = 'train', gaze = True, certainties = {'Atelectasis': certainty})
 
 def pair(
     disease: str,
@@ -77,3 +87,55 @@ def test_evaluation_threshold_choice() -> None:
     second = [{'iou 0.2': 0.1, 'iou 0.3': 0.1, 'iou 0.4': 0.3, 'iou 0.5': 0.0, 'iou 0.6': 0.0, 'iou 0.7': 0.0}, {'iou 0.2': 0.0, 'iou 0.3': 0.0, 'iou 0.4': 0.0, 'iou 0.5': 0.0, 'iou 0.6': 0.0, 'iou 0.7': 0.0}]
 
     assert cxrgaze.evaluation.choose(pairs, [first, second], 3) == {'Atelectasis': 0.4, 'Pneumothorax': 0.7}
+
+@pytest.mark.parametrize('certainties', MAJORITIES)
+def test_evaluation_reader_majority(
+    certainties: list[int]
+) -> None:
+
+    assert cxrgaze.evaluation.agree([reading(certainty) for certainty in certainties], 'Atelectasis', 3)
+
+@pytest.mark.parametrize('certainties', MINORITIES)
+def test_evaluation_reader_minority(
+    certainties: list[int]
+) -> None:
+
+    assert not cxrgaze.evaluation.agree([reading(certainty) for certainty in certainties], 'Atelectasis', 3)
+
+def test_evaluation_pair_merging() -> None:
+
+    pairs = [pair('Atelectasis', 3), pair('Atelectasis', 3), pair('Atelectasis', 4), pair('Pneumothorax', 3)]
+    scores = {('paired', 1, 'model'): [{'auc': 0.2}, {'auc': 0.6}, {'auc': 0.9}, {'auc': 0.7}], ('centre', None, None): [{'auc': 0.5}, {'auc': 0.3}, {'auc': 0.1}, {'auc': 0.0}]}
+
+    merged, means = cxrgaze.evaluation.merge(pairs, scores)
+
+    assert [(item.disease, item.certainty) for item in merged] == [('Atelectasis', 3), ('Atelectasis', 4), ('Pneumothorax', 3)]
+    assert [item['auc'] for item in means['paired', 1, 'model']] == pytest.approx([0.4, 0.9, 0.7])
+    assert [item['auc'] for item in means['centre', None, None]] == pytest.approx([0.4, 0.1, 0.0])
+
+def test_evaluation_merging_gaps() -> None:
+
+    merged, means = cxrgaze.evaluation.merge([pair('Atelectasis', 3), pair('Atelectasis', 3), pair('Pneumothorax', 3)], {('human', None, None): [{'auc': 0.6}, {'auc': numpy.nan}, {'auc': numpy.nan}]})
+
+    assert len(merged) == 2
+    assert means['human', None, None][0]['auc'] == pytest.approx(0.6)
+    assert numpy.isnan(means['human', None, None][1]['auc'])
+
+def test_evaluation_map_collection() -> None:
+
+    means = cxrgaze.evaluation.collect([0, 0, 2], [{'auc': 0.2, 'pa': 1.0}, {'auc': 0.4, 'pa': 0.0}, {'auc': 0.9}], 3)
+
+    assert means[0] == pytest.approx({'auc': 0.3, 'pa': 0.5})
+    assert means[2] == pytest.approx({'auc': 0.9})
+    assert numpy.isnan(list(means[1].values())).all()
+
+def test_evaluation_mask_description() -> None:
+
+    mask = numpy.zeros((4, 4), dtype = numpy.bool)
+    mask[1, 1:3] = True
+
+    prior = numpy.full((4, 4), 1 / 16)
+    prior[1, 1:3] = 0.25
+
+    assert cxrgaze.evaluation.describe(mask, numpy.ones((4, 4), dtype = numpy.bool), prior) == pytest.approx((0.125, 0.25))
+    assert cxrgaze.evaluation.describe(mask, numpy.ones((4, 4), dtype = numpy.bool), prior, members = 2) == pytest.approx((0.125, 0.0))

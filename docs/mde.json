@@ -1,0 +1,50 @@
+{
+  "time": "2026-11-07T03:53:49+09:00",
+  "contrast": "paired - matched",
+  "metric": "auc",
+  "checkpoint": "model",
+  "certainty": "3",
+  "coverage": 0.95,
+  "power": 0.8,
+  "validation": {
+    "pairs": {
+      "Atelectasis": 72,
+      "Consolidation": 75,
+      "Pleural abnormality": 81,
+      "Enlarged cardiac silhouette": 57,
+      "Lung nodule or mass": 14,
+      "Pneumothorax": 9
+    },
+    "error": 0.004749208459878422,
+    "patients": 0.00427199208335447,
+    "seeds": 0.0016855865862128595
+  },
+  "test": {
+    "pairs": {
+      "Lung nodule or mass": 37,
+      "Consolidation": 151,
+      "Enlarged cardiac silhouette": 169,
+      "Pleural abnormality": 202,
+      "Atelectasis": 155,
+      "Pneumothorax": 14
+    },
+    "effect": 0.009120254774069044,
+    "error": 0.0032553908105683368,
+    "patients": 0.002785025527694863,
+    "seeds": 0.0016855865862128595
+  },
+  "external": {
+    "pairs": {
+      "Atelectasis": 86,
+      "Enlarged cardiac silhouette": 309,
+      "Pleural abnormality": 259,
+      "Pneumothorax": 18,
+      "Consolidation": 96,
+      "Lung nodule or mass": 176
+    },
+    "effect": 0.007927860206714977,
+    "error": 0.00282977656915782,
+    "patients": 0.0022729789466103462,
+    "seeds": 0.0016855865862128595
+  }
+}

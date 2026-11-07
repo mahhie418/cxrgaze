@@ -354,8 +354,8 @@ def load(
         VinDrCXRError: The JPG file is missing or unreadable, or its size differs from its conversion.
     """
 
-    if (pixels := cv2.imread(os.path.join(directory, image.split, f'{image.image}.jpg'), cv2.IMREAD_GRAYSCALE)) is None: raise VinDrCXRError('A VinDr-CXR JPG file is missing or unreadable; run cxrgaze convert first')
-    if pixels.shape != (image.height, image.width): raise VinDrCXRError(f'A VinDr-CXR JPG file differs in size from {RECORD}')
+    if (pixels := cv2.imread(os.path.join(directory, image.split, f'{image.image}.jpg'), cv2.IMREAD_GRAYSCALE)) is None: raise VinDrCXRError('A VinDr-CXR JPG. file is missing or unreadable; run cxrgaze convert first')
+    if pixels.shape != (image.height, image.width): raise VinDrCXRError(f'A VinDr-CXR JPG. file differs in size from {RECORD}')
 
     return (cxrgaze.geometry.crop if crop else cxrgaze.geometry.resize)(numpy.asarray(pixels, dtype = numpy.uint8))
 

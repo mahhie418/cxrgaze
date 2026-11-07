@@ -1,3 +1,5 @@
+import csv
+import json
 import os
 import pathlib
 
@@ -5,9 +7,13 @@ import cv2
 import numpy
 import pytest
 
+import cxrgaze.bootstrap
+import cxrgaze.labels
+import cxrgaze.localisation
 import cxrgaze.product
 import cxrgaze.reflacx
 import cxrgaze.terminal
+import cxrgaze.training
 import cxrgaze.vindrcxr
 
 ARGUMENTS = [
@@ -15,6 +21,35 @@ ARGUMENTS = [
     ['--arm', 'paired'],
     ['--arm', 'averaged']
 ]
+
+def record(
+    directory: pathlib.Path,
+    target: str
+) -> None:
+
+    samples = [f'xxx{index}' for index in range(8)]
+    positives = [(sample, label) for index, sample in enumerate(samples) for column, label in enumerate(cxrgaze.labels.DISEASES) if (index + column) % 2 == 0]
+    runs = [(arm, seed, checkpoint) for arm in cxrgaze.training.ARMS for seed in range(1, 11) for checkpoint in ('model', 'last')]
+    statics = [(name, '', '') for name in ('lesion prior', 'gaze prior', 'global gaze prior', 'centre', 'uniform', 'ceiling')]
+
+    folder = pathlib.Path(os.path.join(directory, 'evaluation', target, 'rows'))
+    folder.mkdir(parents = True)
+
+    with pathlib.Path(os.path.join(folder, 'pairs.csv')).open('w', encoding = 'utf-8', newline = '') as file:
+
+        writer = csv.writer(file, lineterminator = '\n')
+        writer.writerow(['sample', 'patient', 'disease', 'certainty', 'source', 'seed', 'checkpoint', 'auc', 'pa', 'box', 'outside', 'plain', *(f'iou {threshold:g}' for threshold in cxrgaze.localisation.THRESHOLDS), 'hit'])
+        writer.writerows([sample, sample, label, 3, source, seed, checkpoint, 0.7 if source == 'paired' else 0.6, 0.5, '', 0.5, 0.5, *[0.5] * len(cxrgaze.localisation.THRESHOLDS), 0.5] for source, seed, checkpoint in [*runs, *statics] for sample, label in positives)
+
+    with pathlib.Path(os.path.join(folder, 'predictions.csv')).open('w', encoding = 'utf-8', newline = '') as file:
+
+        writer = csv.writer(file, lineterminator = '\n')
+        writer.writerow(['sample', 'patient', 'disease', 'label', 'arm', 'seed', 'checkpoint', 'probability'])
+        writer.writerows([sample, sample, label, int((sample, label) in positives), arm, seed, checkpoint, (index + 1) / 10] for arm, seed, checkpoint in runs for index, sample in enumerate(samples) for label in cxrgaze.labels.DISEASES)
+
+    pathlib.Path(os.path.join(directory, 'evaluation', 'validation')).mkdir(exist_ok = True)
+
+    pathlib.Path(os.path.join(directory, 'evaluation', 'validation', 'thresholds.json')).write_text(json.dumps({'iou': dict.fromkeys(cxrgaze.labels.DISEASES, 0.5), 'youden': []}), encoding = 'utf-8')
 
 def test_terminal_version_option(
     capsys: pytest.CaptureFixture[str]
@@ -64,7 +99,7 @@ class TestTerminalCommandCohort:
 
         output = capsys.readouterr()
 
-        assert output.out.startswith('reflacx.csv: 7 readings (phase 1: 1, phase 2: 1, phase 3: 5)\npatients: 6, images: 7, missing JPG files: 0\n')
+        assert output.out.startswith('reflacx.csv: 7 readings (phase 1: 1, phase 2: 1, phase 3: 5)\npatients: 6, images: 7, missing JPG. files: 0\n')
         assert '\n\nimages by view: AP 4, PA 3\nimages by sex: F 3, M 1, unknown 3\nimages by age band: <40 1, 40-59 1, 60-79 1, 80+ 1, unknown 3\n\n' in output.out
         assert '\n\nphase 3 readings (patients): train 4 (3), validation 0 (0), test 1 (1)\n\n' in output.out
         assert 'Atelectasis positives (certainty >= 3): train 3, validation 0, test 0\n' in output.out
@@ -233,7 +268,7 @@ class TestTerminalCommandResize:
         output = capsys.readouterr()
 
         assert output.out == 'reflacx: 0 of 7 images resized\nvindr-cxr: 2 of 3 images resized\n'
-        assert output.err == 'ERROR: A MIMIC-CXR-JPG file is missing or unreadable: 7\nERROR: A VinDr-CXR JPG file is missing or unreadable; run cxrgaze convert first: 1\n'
+        assert output.err == 'ERROR: A MIMIC-CXR-JPG file is missing or unreadable: 7\nERROR: A VinDr-CXR JPG. file is missing or unreadable; run cxrgaze convert first: 1\n'
 
     def test_conversion(
         self,
@@ -403,6 +438,32 @@ class TestTerminalCommandEvaluate:
         assert output.out == ''
         assert output.err == 'ERROR: evaluation/external exists, and each test set is evaluated once\n'
 
+    def test_effect(
+        self,
+        dataset: pathlib.Path,
+        tmp_path: pathlib.Path,
+        monkeypatch: pytest.MonkeyPatch,
+        capsys: pytest.CaptureFixture[str]
+    ) -> None:
+
+        folder = pathlib.Path(os.path.join(tmp_path, 'evaluation', 'validation'))
+        folder.mkdir(parents = True)
+
+        pathlib.Path(os.path.join(folder, 'thresholds.json')).write_text('{}', encoding = 'utf-8')
+
+        monkeypatch.chdir(tmp_path)
+        monkeypatch.setenv('CXRGAZE_DATASET_DIRECTORY', str(dataset))
+        monkeypatch.setenv('CXRGAZE_COHORT_DIRECTORY', str(tmp_path))
+        monkeypatch.setenv('CXRGAZE_CACHE_DIRECTORY', str(tmp_path))
+        monkeypatch.setenv('CXRGAZE_OUTPUT_DIRECTORY', str(tmp_path))
+
+        assert cxrgaze.terminal.main(['evaluate', 'test']) == 1
+
+        output = capsys.readouterr()
+
+        assert output.out == ''
+        assert output.err == 'ERROR: analysis/validation/mde.json is missing; run cxrgaze analyse validation first\n'
+
     def test_target(
         self,
         capsys: pytest.CaptureFixture[str]
@@ -412,3 +473,155 @@ class TestTerminalCommandEvaluate:
 
         assert exception.value.code == 2
         assert 'the following arguments are required: target' in capsys.readouterr().err
+
+class TestTerminalCommandAnalyse:
+
+    def test_estimates(
+        self,
+        dataset: pathlib.Path,
+        tmp_path: pathlib.Path,
+        monkeypatch: pytest.MonkeyPatch,
+        capsys: pytest.CaptureFixture[str]
+    ) -> None:
+
+        for reading in cxrgaze.reflacx.read(dataset): cv2.imwrite(str(cxrgaze.reflacx.locate(dataset, reading)), numpy.zeros((reading.height, reading.width), dtype = numpy.uint8))
+
+        record(tmp_path, 'validation')
+
+        monkeypatch.chdir(tmp_path)
+        monkeypatch.setenv('CXRGAZE_DATASET_DIRECTORY', str(dataset))
+        monkeypatch.setenv('CXRGAZE_COHORT_DIRECTORY', str(tmp_path))
+        monkeypatch.setenv('CXRGAZE_CACHE_DIRECTORY', str(tmp_path))
+        monkeypatch.setenv('CXRGAZE_OUTPUT_DIRECTORY', str(tmp_path))
+        monkeypatch.setattr(cxrgaze.bootstrap, 'REPLICATES', 5)
+
+        assert cxrgaze.terminal.main(['convert']) == 0
+        assert cxrgaze.terminal.main(['resize']) == 0
+
+        capsys.readouterr()
+
+        assert cxrgaze.terminal.main(['analyse', 'validation']) == 0
+
+        lines = capsys.readouterr().out.splitlines()
+        effect = json.loads(pathlib.Path(os.path.join(tmp_path, 'analysis', 'validation', 'mde.json')).read_text(encoding = 'utf-8'))
+
+        with pathlib.Path(os.path.join(tmp_path, 'analysis', 'validation', 'estimates.csv')).open(encoding = 'utf-8', newline = '') as file: rows = list(csv.DictReader(file))
+
+        assert lines[0] == 'analysis/validation: 8 patients, 10 seeds, 5 replicates (seed 0), intervals at 95%'
+        assert 'paired - matched, model: lesion-prior AUC. +0.100 (+0.100 to +0.100), SE. 0.000 (patients 0.000, seeds 0.000); AUROC. +0.000 (+0.000 to +0.000), SE. 0.000 (patients 0.000, seeds 0.000)' in lines
+        assert list(rows[0]) == ['estimand', 'metric', 'checkpoint', 'certainty', 'disease', 'excluded', 'estimate', 'lower', 'upper', 'error', 'patients', 'seeds']
+        assert {row['estimand'] for row in rows if row['metric'] == 'auroc'} == {*cxrgaze.training.ARMS, 'paired - matched', 'paired - shuffled', 'paired - averaged', 'paired - free', 'shuffled - free', 'matched - free', 'averaged - free'}
+        assert lines[-1] == 'minimum detectable effect of paired - matched at 80% power: test 0.000 (SE. 0.000: patients 0.000, seeds 0.000), external 0.000 (SE. 0.000: patients 0.000, seeds 0.000)'
+        assert effect['validation']['pairs'] == dict.fromkeys(cxrgaze.labels.DISEASES, 4)
+        assert effect['test']['pairs'] == {'Consolidation': 1}
+        assert effect['external']['pairs'] == {'Lung nodule or mass': 1, 'Pleural abnormality': 1}
+
+    def test_hypotheses(
+        self,
+        dataset: pathlib.Path,
+        tmp_path: pathlib.Path,
+        monkeypatch: pytest.MonkeyPatch,
+        capsys: pytest.CaptureFixture[str]
+    ) -> None:
+
+        for reading in cxrgaze.reflacx.read(dataset): cv2.imwrite(str(cxrgaze.reflacx.locate(dataset, reading)), numpy.zeros((reading.height, reading.width), dtype = numpy.uint8))
+
+        record(tmp_path, 'test')
+
+        folder = pathlib.Path(os.path.join(tmp_path, 'analysis', 'validation'))
+        folder.mkdir(parents = True)
+
+        pathlib.Path(os.path.join(folder, 'mde.json')).write_text(json.dumps({'test': {'effect': 0.05}, 'external': {'effect': 0.04}}), encoding = 'utf-8')
+
+        monkeypatch.chdir(tmp_path)
+        monkeypatch.setenv('CXRGAZE_DATASET_DIRECTORY', str(dataset))
+        monkeypatch.setenv('CXRGAZE_COHORT_DIRECTORY', str(tmp_path))
+        monkeypatch.setenv('CXRGAZE_CACHE_DIRECTORY', str(tmp_path))
+        monkeypatch.setenv('CXRGAZE_OUTPUT_DIRECTORY', str(tmp_path))
+        monkeypatch.setattr(cxrgaze.bootstrap, 'REPLICATES', 5)
+
+        assert cxrgaze.terminal.main(['convert']) == 0
+        assert cxrgaze.terminal.main(['resize']) == 0
+
+        capsys.readouterr()
+
+        assert cxrgaze.terminal.main(['analyse', 'test']) == 0
+
+        lines = capsys.readouterr().out.splitlines()
+
+        with pathlib.Path(os.path.join(tmp_path, 'analysis', 'test', 'hypotheses.csv')).open(encoding = 'utf-8', newline = '') as file: rows = list(csv.DictReader(file))
+
+        assert lines[-4:] == [
+            'H1 paired - matched: lesion-prior AUC. +0.100 (+0.100 to +0.100), confirmatory, success, above the minimum detectable effect (0.050)',
+            'H2 paired - shuffled: lesion-prior AUC. +0.100 (+0.100 to +0.100), confirmatory, success, above the minimum detectable effect (0.050)',
+            'H3 paired - averaged: lesion-prior AUC. +0.100 (+0.100 to +0.100), confirmatory, success, above the minimum detectable effect (0.050)',
+            'secondary paired - matched, Lung nodule or mass: AUROC. +0.000 (+0.000 to +0.000), secondary, no success'
+        ]
+
+        assert [row['hypothesis'] for row in rows] == ['H1', 'H2', 'H3', 'secondary']
+
+    def test_effect(
+        self,
+        tmp_path: pathlib.Path,
+        monkeypatch: pytest.MonkeyPatch,
+        capsys: pytest.CaptureFixture[str]
+    ) -> None:
+
+        record(tmp_path, 'external')
+
+        monkeypatch.chdir(tmp_path)
+        monkeypatch.setenv('CXRGAZE_DATASET_DIRECTORY', str(tmp_path))
+        monkeypatch.setenv('CXRGAZE_COHORT_DIRECTORY', str(tmp_path))
+        monkeypatch.setenv('CXRGAZE_CACHE_DIRECTORY', str(tmp_path))
+        monkeypatch.setenv('CXRGAZE_OUTPUT_DIRECTORY', str(tmp_path))
+
+        assert cxrgaze.terminal.main(['analyse', 'external']) == 1
+
+        output = capsys.readouterr()
+
+        assert output.out == ''
+        assert output.err == 'ERROR: analysis/validation/mde.json is missing; run cxrgaze analyse validation first\n'
+
+    def test_rows(
+        self,
+        tmp_path: pathlib.Path,
+        monkeypatch: pytest.MonkeyPatch,
+        capsys: pytest.CaptureFixture[str]
+    ) -> None:
+
+        monkeypatch.chdir(tmp_path)
+        monkeypatch.setenv('CXRGAZE_DATASET_DIRECTORY', str(tmp_path))
+        monkeypatch.setenv('CXRGAZE_COHORT_DIRECTORY', str(tmp_path))
+        monkeypatch.setenv('CXRGAZE_CACHE_DIRECTORY', str(tmp_path))
+        monkeypatch.setenv('CXRGAZE_OUTPUT_DIRECTORY', str(tmp_path))
+
+        assert cxrgaze.terminal.main(['analyse', 'test']) == 1
+
+        output = capsys.readouterr()
+
+        assert output.out == ''
+        assert output.err == 'ERROR: evaluation/test/rows/pairs.csv is missing; run cxrgaze evaluate test first\n'
+
+class TestTerminalCommandExport:
+
+    def test_files(
+        self,
+        tmp_path: pathlib.Path,
+        monkeypatch: pytest.MonkeyPatch,
+        capsys: pytest.CaptureFixture[str]
+    ) -> None:
+
+        record(tmp_path, 'test')
+
+        monkeypatch.chdir(tmp_path)
+        monkeypatch.setenv('CXRGAZE_DATASET_DIRECTORY', str(tmp_path))
+        monkeypatch.setenv('CXRGAZE_COHORT_DIRECTORY', str(tmp_path))
+        monkeypatch.setenv('CXRGAZE_CACHE_DIRECTORY', str(tmp_path))
+        monkeypatch.setenv('CXRGAZE_OUTPUT_DIRECTORY', str(tmp_path))
+
+        assert cxrgaze.terminal.main(['export']) == 0
+
+        output = capsys.readouterr()
+
+        assert output.out == 'export: evaluation/validation 1, and README.md\n'
+        assert not pathlib.Path(os.path.join(tmp_path, 'export', 'evaluation', 'test')).exists()

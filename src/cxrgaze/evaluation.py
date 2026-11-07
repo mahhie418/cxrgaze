@@ -2,16 +2,18 @@
 
 import collections.abc
 import dataclasses
+import math
 
 import numpy
 import numpy.typing
 
 import cxrgaze.labels
 import cxrgaze.localisation
+import cxrgaze.reflacx
 
 class EvaluationError(Exception):
 
-    """Raised when an evaluation cannot run: a checkpoint or the validation thresholds are missing, or a test set was evaluated before."""
+    """Raised when an evaluation cannot run or be analysed: a checkpoint, the validation thresholds, the minimum detectable effect or the rows of an evaluation are missing, or a test set was evaluated before."""
 
 @dataclasses.dataclass(frozen = True, kw_only = True, slots = True)
 class Sample:
@@ -70,6 +72,29 @@ class Lesions:
     frequencies: dict[int, dict[str, numpy.typing.NDArray[numpy.float64]]]
     alternatives: dict[str, dict[str, numpy.typing.NDArray[numpy.float64]]]
 
+def agree(
+    readings: collections.abc.Sequence[cxrgaze.reflacx.Reading],
+    label: str,
+    certainty: int
+) -> bool:
+
+    """Decides whether the readings of one image make it positive for a primary disease.
+
+    The image is positive when more than half of its readings give the
+    disease at least the certainty: a majority vote, as the VinDr-CXR authors
+    count their training labels over three readers (Nguyen et al., Sci Data 2022).
+
+    Args:
+        readings: Readings of one image, one by each radiologist.
+        label: Primary disease.
+        certainty: Smallest certainty that counts.
+
+    Returns:
+        Whether the image is positive.
+    """
+
+    return sum((reading.certainties[label] or 0) >= certainty for reading in readings) * 2 > len(readings)
+
 def weigh(
     lesions: Lesions,
     disease: str,
@@ -115,6 +140,87 @@ def measure(
     """
 
     return [cxrgaze.localisation.score(explanation, pair.mask, pair.region, pair.priors, pair.frequency) for pair, explanation in zip(pairs, explanations, strict = True)]
+
+def describe(
+    mask: numpy.typing.NDArray[numpy.bool],
+    region: numpy.typing.NDArray[numpy.bool],
+    prior: numpy.typing.NDArray[numpy.float64],
+    *,
+    members: int | None = None
+) -> tuple[float, float]:
+
+    """Describes a reference mask by its size and by how typical its location is.
+
+    The size is the share of the image region that the mask covers. The
+    typicality is the mean of the disease's lesion prior inside the mask. When
+    the mask is one of those the prior averages, its own share is first taken
+    out, so that a training mask is described as a held-out one would be: a
+    prior scores its own masks higher than new ones.
+
+    Args:
+        mask: Reference mask on the square grid.
+        region: Pixels of the grid on the image (cxrgaze.geometry.region).
+        prior: Mean normalised mask of the disease (cxrgaze.priors.lesion).
+        members: Number of masks that the prior averages when the mask is one
+                 of them; None when it is not.
+
+    Returns:
+        The size and the typicality.
+    """
+
+    if members is not None: prior = (prior * members - mask / mask.sum()) / (members - 1)
+
+    return float(mask.sum() / region.sum()), float(prior[mask].mean())
+
+def merge[Key](
+    pairs: collections.abc.Sequence[Pair],
+    scores: collections.abc.Mapping[Key, collections.abc.Sequence[collections.abc.Mapping[str, float]]]
+) -> tuple[list[Pair], dict[Key, list[dict[str, float]]]]:
+
+    """Averages the scores of the pairs that share an image, a disease and a certainty.
+
+    On the multi-reader phases each radiologist who marked a disease gives a
+    pair with their own mask, and the mean over them scores a map against the
+    readers. On the other sets every pair stands alone and keeps its scores.
+
+    Args:
+        pairs: Pairs of the evaluation set.
+        scores: Scores of each pair (see measure) for each map source.
+
+    Returns:
+        The first pair of each group, and the mean scores of each group for
+        each map source, in the order of the groups' first pairs.
+    """
+
+    keys = [(pair.sample, pair.disease, pair.certainty) for pair in pairs]
+    groups = [[index for index, key in enumerate(keys) if key == group] for group in dict.fromkeys(keys)]
+
+    return [pairs[group[0]] for group in groups], {source: [{name: _mean([values[member][name] for member in group]) for name in values[group[0]]} for group in groups] for source, values in scores.items()}
+
+def collect(
+    indices: collections.abc.Sequence[int],
+    scores: collections.abc.Sequence[collections.abc.Mapping[str, float]],
+    count: int
+) -> list[dict[str, float]]:
+
+    """Averages the scores of several maps of each pair, such as the gaze heatmaps of the other readers of its image.
+
+    Args:
+        indices: Index of the pair of each map.
+        scores: Scores of each map against its pair (see measure).
+        count: Number of pairs.
+
+    Returns:
+        The mean scores of each pair, by the names that its maps have, such
+        as no pa at certainty 4; every name with NaN for a pair without maps.
+    """
+
+    names = list(dict.fromkeys(name for score in scores for name in score))
+    owned = {index: list(score) for index, score in zip(indices, scores, strict = True)}
+    totals = numpy.bincount(indices, minlength = count)
+    means = {name: numpy.divide(numpy.bincount(indices, weights = [score.get(name, math.nan) for score in scores], minlength = count), totals, out = numpy.full(count, numpy.nan), where = totals > 0) for name in names}
+
+    return [{name: float(means[name][position]) for name in owned.get(position, names)} for position in range(count)]
 
 def average(
     pairs: collections.abc.Sequence[Pair],
@@ -163,3 +269,11 @@ def choose(
     pooled = {label: [numpy.mean([mean[label][f'iou {threshold:g}'] for mean in means]) for threshold in cxrgaze.localisation.THRESHOLDS] for label in means[0]}
 
     return {label: cxrgaze.localisation.THRESHOLDS[int(numpy.argmax(values))] for label, values in pooled.items()}
+
+def _mean(
+    values: collections.abc.Sequence[float]
+) -> float:
+
+    kept = [value for value in values if not math.isnan(value)]
+
+    return float(numpy.mean(kept)) if kept else math.nan

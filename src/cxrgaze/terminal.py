@@ -1,10 +1,13 @@
 """Command-line entry point."""
 
 import argparse
+import bisect
 import collections
 import collections.abc
 import concurrent.futures
 import csv
+import dataclasses
+import datetime
 import functools
 import itertools
 import json
@@ -22,6 +25,7 @@ import rich.progress
 import torch
 
 import cxrgaze.attributes
+import cxrgaze.bootstrap
 import cxrgaze.boxes
 import cxrgaze.classification
 import cxrgaze.classifier
@@ -31,6 +35,7 @@ import cxrgaze.donors
 import cxrgaze.ellipses
 import cxrgaze.evaluation
 import cxrgaze.explanations
+import cxrgaze.export
 import cxrgaze.fixations
 import cxrgaze.geometry
 import cxrgaze.labels
@@ -45,8 +50,9 @@ import cxrgaze.vindrcxr
 # Conversions between two saves of the record, so that a stopped run loses little.
 _BATCH = 500
 
-# Seed of the donors that the cohort command reports and of the augmentation that the check
-# command draws; training draws both with each model's seed.
+# Seed of the donors that the cohort command reports, of the augmentation that the check command
+# draws and of the draws of the analyse command; training draws the first two with each model's
+# seed.
 _SEED = 0
 
 # Gaze weight and seeds of the main runs: the weight fixed from the pilot, and seeds 1 to 10
@@ -61,9 +67,11 @@ _CHECKPOINTS = ('model', 'last')
 # before the external test: the arm, the weight and the seed of a pilot run.
 _PROVISIONAL = ('paired', _WEIGHT, 0)
 
-# Sets that the evaluate command scores: REFLACX validation, the REFLACX test and the
-# VinDr-CXR test.
-_TARGETS = ('validation', 'test', 'external')
+# Sets that the evaluate command scores: REFLACX validation, the REFLACX test, the VinDr-CXR test
+# and the images of the REFLACX phases that every radiologist read. The two test sets each get
+# their own minimum detectable effect.
+_TARGETS = ('validation', 'test', 'external', 'readers')
+_TESTS = ('test', 'external')
 
 # Folder of the evaluations under the output directory, its folder of per-image rows, which
 # never leave the server, and the thresholds that validation chooses for the test sets.
@@ -80,6 +88,49 @@ _METRICS = ('auc', 'pa', 'box', 'outside', 'plain', *(f'iou {threshold:g}' for t
 
 # Pairs per scoring task of the process pool, so that a task carries a few megabytes.
 _CHUNK = 16
+
+# Folder of the analyses under the output directory, and the record of the minimum detectable
+# effect that the analysis of validation writes and the evaluation of each test set requires.
+_ANALYSIS = 'analysis'
+_EFFECT = 'mde.json'
+
+# Hypotheses on each test set in their fixed order, each a map source minus another: the paired
+# arm against the matched, the shuffled and the averaged arms. The first gives the minimum
+# detectable effect.
+_HYPOTHESES = (('paired', 'matched'), ('paired', 'shuffled'), ('paired', 'averaged'))
+
+# Secondary hypothesis on each test set, set from validation before either test set was scored:
+# the first hypothesis's contrast in the AUROC of this disease.
+_SECONDARY = 'Lung nodule or mass'
+
+# Subgroups of the pairs of each test set that the analyse command reports the hypotheses in:
+# tertiles of the lesion size and of the lesion typicality (cxrgaze.evaluation.describe), cut on
+# the REFLACX training masks of each disease, then, on REFLACX only, the view position, the sex
+# and the age band.
+_TERTILES = {'size': ('small', 'medium', 'large'), 'typicality': ('atypical', 'intermediate', 'typical')}
+
+# Contrasts that the analyse command reports: the hypotheses, each gaze arm against the gaze-free
+# arm, the paired arm against the static gaze priors, and on the multi-reader phases the human
+# reference against the gaze prior of the disease.
+_CONTRASTS = (
+    *_HYPOTHESES,
+    ('paired', 'free'),
+    ('shuffled', 'free'),
+    ('matched', 'free'),
+    ('averaged', 'free'),
+    ('paired', 'gaze prior'),
+    ('paired', 'global gaze prior'),
+    ('human', 'gaze prior')
+)
+
+# Diseases that the sensitivity means leave out in turn: pneumothorax, whose few positives carry
+# the largest share of the sampling variance of the mean over diseases, and pleural abnormality,
+# which maps different labels in the two datasets (effusion with other pleural findings in
+# REFLACX, effusion with thickening in VinDr-CXR).
+_EXCLUSIONS = ('Pneumothorax', 'Pleural abnormality')
+
+# Replicates per task of the process pool that bootstraps the AUROC, so that a task takes seconds.
+_PORTION = 100
 
 def main(
     arguments: list[str] | None = None
@@ -112,7 +163,7 @@ def _build() -> argparse.ArgumentParser:
     commands = parser.add_subparsers(title = 'commands', metavar = '<command>', required = True)
     cohort = commands.add_parser('cohort', help = 'write the REFLACX and VinDr-CXR cohort tables')
     cohort.set_defaults(handler = _cohort)
-    conversion = commands.add_parser('convert', help = 'convert the VinDr-CXR DICOM files to JPG')
+    conversion = commands.add_parser('convert', help = 'convert the VinDr-CXR DICOM. files to JPG.')
     conversion.set_defaults(handler = _convert)
     resizing = commands.add_parser('resize', help = 'pad and resize the REFLACX and VinDr-CXR images once')
     resizing.set_defaults(handler = _resize)
@@ -124,10 +175,110 @@ def _build() -> argparse.ArgumentParser:
     checking = commands.add_parser('check', help = 'check the padding, the augmentation and a provisional model')
     checking.set_defaults(handler = _check)
     evaluation = commands.add_parser('evaluate', help = 'score the main runs and the static maps on validation or on a test set')
-    evaluation.add_argument('target', choices = _TARGETS, help = 'validation, the REFLACX test (test) or the VinDr-CXR test (external); each test set once, after validation')
+    evaluation.add_argument('target', choices = _TARGETS, help = 'validation, the REFLACX test (test), the VinDr-CXR test (external) or the REFLACX phases that every radiologist read (readers); each set but validation once, after the analysis of validation')
     evaluation.set_defaults(handler = _evaluate)
+    analysis = commands.add_parser('analyse', help = 'bootstrap the scores of an evaluation into means and contrasts with intervals')
+    analysis.add_argument('target', choices = _TARGETS, help = 'validation, the REFLACX test (test), the VinDr-CXR test (external) or the REFLACX phases that every radiologist read (readers), once evaluated')
+    analysis.set_defaults(handler = _analyse)
+    exporting = commands.add_parser('export', help = 'copy the aggregates of every evaluation and analysis, without their per-image rows, into one folder')
+    exporting.set_defaults(handler = _export)
 
     return parser
+
+def _analyse(
+    namespace: argparse.Namespace
+) -> int:
+
+    try:
+
+        settings = cxrgaze.configuration.load()
+        output = settings.cxrgaze_output_directory
+        records = list(csv.DictReader(_read(output, namespace.target, _ROWS, 'pairs.csv').splitlines()))
+        outcomes = list(csv.DictReader(_read(output, namespace.target, _ROWS, 'predictions.csv').splitlines()))
+        thresholds = {str(label): float(value) for label, value in json.loads(_read(output, 'validation', _THRESHOLDS))['iou'].items()}
+        tallies = {target: collections.Counter(pair.disease for pair in _gather(settings, target)[2] if pair.certainty in (cxrgaze.labels.THRESHOLD, None)) for target in _TESTS} if namespace.target == 'validation' else {}
+        effects = _effect(output) if namespace.target in _TESTS else {}
+        bands = _bands(settings, namespace.target) if namespace.target in _TESTS else {}
+
+    except (cxrgaze.configuration.ConfigurationError, cxrgaze.evaluation.EvaluationError, cxrgaze.reflacx.REFLACXError, cxrgaze.split.SplitError, cxrgaze.attributes.MIMICError, cxrgaze.vindrcxr.VinDrCXRError) as error:
+
+        print(f'ERROR: {error}', file = sys.stderr)
+
+        return 1
+
+    patients = sorted({row['patient'] for row in outcomes})
+    draws = cxrgaze.bootstrap.draw(len(patients), len(_SEEDS), cxrgaze.bootstrap.REPLICATES, generator = numpy.random.default_rng(_SEED))
+    averages = _localisation(records, patients, draws, thresholds) | _discrimination(outcomes, patients, draws)
+    rows = _estimates(averages)
+    primary = str(cxrgaze.labels.THRESHOLD) if any(row['certainty'] for row in records) else ''
+
+    directory = pathlib.Path(os.path.join(output, _ANALYSIS, namespace.target))
+    directory.mkdir(parents = True, exist_ok = True)
+
+    _write(pathlib.Path(os.path.join(directory, 'estimates.csv')), rows)
+
+    detections = _detect(directory, averages, records, tallies) if tallies else {}
+    hypotheses = _sequence(directory, averages, primary, effects[namespace.target]) if effects else []
+    groups = _subgroups(directory, records, patients, draws, bands) if bands else []
+
+    print(f'{_ANALYSIS}/{namespace.target}: {len(patients)} patients, {len(_SEEDS)} seeds, {cxrgaze.bootstrap.REPLICATES} replicates (seed {_SEED}), intervals at {cxrgaze.bootstrap.COVERAGE:.0%}')
+    print()
+
+    for estimand, checkpoint in dict.fromkeys((row['estimand'], row['checkpoint']) for row in rows if ' - ' in str(row['estimand'])):
+
+        summaries = [f'{'AUROC.' if row['metric'] == 'auroc' else 'lesion-prior AUC.'} {row['estimate']:+.3f} ({row['lower']:+.3f} to {row['upper']:+.3f}), SE. {row['error']:.3f} (patients {row['patients']:.3f}, seeds {row['seeds']:.3f})' for row in rows if (row['estimand'], row['checkpoint']) == (estimand, checkpoint) and row['metric'] in ('auc', 'auroc') and row['certainty'] in (primary, '') and not row['disease'] and not row['excluded']]
+
+        print(f'{estimand}{f', {checkpoint}' if checkpoint else ''}: {'; '.join(summaries)}')
+
+    if detections:
+
+        print()
+        print(f'minimum detectable effect of {' - '.join(_HYPOTHESES[0])} at {cxrgaze.bootstrap.POWER:.0%} power: {', '.join(f'{target} {detection.effect:.3f} (SE. {detection.error:.3f}: patients {detection.patients:.3f}, seeds {detection.seeds:.3f})' for target, detection in detections.items())}')
+
+    if hypotheses: print()
+
+    for row in hypotheses: print(f'{row['hypothesis']} {row['contrast']}{f', {row['disease']}' if row['disease'] else ''}: {'AUROC.' if row['metric'] == 'auroc' else 'lesion-prior AUC.'} {row['estimate']:+.3f} ({row['lower']:+.3f} to {row['upper']:+.3f}), {row['status']}, {'success' if row['success'] else 'no success'}{f', {row['verdict']} ({row['effect']:.3f})' if row['verdict'] else ''}')
+
+    if groups: print()
+
+    for name in dict.fromkeys(row['subgroup'] for row in groups): print(f'{' - '.join(_HYPOTHESES[0])} by {name}: {', '.join(f'{row['level']} {row['estimate']:+.3f} ({row['lower']:+.3f} to {row['upper']:+.3f}; {row['pairs']} pairs)' for row in groups if row['subgroup'] == name and row['estimand'] == ' - '.join(_HYPOTHESES[0]))}')
+
+    return 0
+
+def _bands(
+    settings: cxrgaze.configuration.Settings,
+    target: str
+) -> dict[tuple[str, str, str], dict[str, str]]:
+
+    dataset = settings.cxrgaze_dataset_directory
+    readings = cxrgaze.reflacx.read(dataset)
+    splits = cxrgaze.split.assign(readings, generator = numpy.random.default_rng(cxrgaze.split.SEED))
+    train = [reading for reading in readings if splits.get(reading.reading) == 'train']
+    ellipses = {reading.reading: cxrgaze.ellipses.read(dataset, reading) for reading in _track(train, 'Reading ellipses')}
+    priors = cxrgaze.priors.lesion(train, ellipses)
+    masks = {label: [(reading, mask) for reading in train if (reading.certainties[label] or 0) >= cxrgaze.labels.THRESHOLD and (mask := cxrgaze.ellipses.draw(ellipses[reading.reading], label, reading)).any()] for label in cxrgaze.labels.DISEASES}
+    measures = {label: [cxrgaze.evaluation.describe(mask, cxrgaze.geometry.region(reading.width, reading.height), priors[label], members = len(items)) for reading, mask in items] for label, items in masks.items() if len(items) > 1}
+    cuts = {label: [tuple(float(cut) for cut in numpy.quantile([measure[position] for measure in values], (1 / 3, 2 / 3))) for position in range(len(_TERTILES))] for label, values in measures.items()}
+    samples, _, pairs, _, _ = _gather(settings, target)
+    attributes = cxrgaze.attributes.read(dataset, [reading for reading in readings if splits.get(reading.reading) == target]) if target == 'test' else {}
+
+    bands = {}
+
+    for pair in pairs:
+
+        if pair.certainty not in (cxrgaze.labels.THRESHOLD, None) or pair.disease not in cuts: continue
+
+        sample = samples[pair.sample].sample
+        levels = {name: names[bisect.bisect_right(cuts[pair.disease][position], value)] for position, ((name, names), value) in enumerate(zip(_TERTILES.items(), cxrgaze.evaluation.describe(pair.mask, pair.region, pair.priors['auc']), strict = True))}
+
+        if sample in attributes:
+
+            view, sex, age = attributes[sample].view, attributes[sample].sex, attributes[sample].age
+            levels |= {name: value for name, value in (('view', view), ('sex', sex), ('age', None if age is None else cxrgaze.attributes.band(age))) if value}
+
+        bands[sample, pair.disease, '' if pair.certainty is None else str(pair.certainty)] = levels
+
+    return bands
 
 def _box(
     radiographs: list[cxrgaze.vindrcxr.Image],
@@ -229,7 +380,7 @@ def _classification(
     values: dict[str, float] | None
 ) -> str:
 
-    return '' if values is None else f', AUROC {values['auroc']:.3f}, Brier {values['brier']:.3f}'
+    return '' if values is None else f', AUROC. {values['auroc']:.3f}, Brier {values['brier']:.3f}'
 
 def _classify(
     name: str,
@@ -244,9 +395,9 @@ def _classify(
 
     print()
 
-    for label, first, second in zip(cxrgaze.labels.DISEASES, padding, cropping, strict = True): print(f'{label} ({cxrgaze.classifier.PATHOLOGIES[label]}) AUROC of the off-the-shelf model on {name}: padding {first:.3f}, crop {second:.3f}')
+    for label, first, second in zip(cxrgaze.labels.DISEASES, padding, cropping, strict = True): print(f'{label} ({cxrgaze.classifier.PATHOLOGIES[label]}) AUROC. of the off-the-shelf model on {name}: padding {first:.3f}, crop {second:.3f}')
 
-    print(f'macro AUROC of the off-the-shelf model on {name}: padding {numpy.mean(padding):.3f}, crop {numpy.mean(cropping):.3f}')
+    print(f'macro AUROC. of the off-the-shelf model on {name}: padding {numpy.mean(padding):.3f}, crop {numpy.mean(cropping):.3f}')
 
 def _cohort(
     _: argparse.Namespace
@@ -288,7 +439,7 @@ def _cohort(
     outlines = [not cxrgaze.boxes.draw(boxes.get(radiograph.image, []), label, radiograph).any() for radiograph in _track(radiographs, 'Drawing box masks') if radiograph.split == 'test' for label in cxrgaze.labels.DISEASES if radiograph.labels[label]]
 
     print(f'{path.name}: {len(readings)} readings ({', '.join(f'phase {phase}: {count}' for phase, count in sorted(phases.items()))})')
-    print(f'patients: {len({reading.patient for reading in readings})}, images: {len({reading.image for reading in readings})}, missing JPG files: {len(absences)}')
+    print(f'patients: {len({reading.patient for reading in readings})}, images: {len({reading.image for reading in readings})}, missing JPG. files: {len(absences)}')
     print()
     print(f'images by view: {', '.join(f'{name} {count}' for name, count in sorted(views.items()))}')
     print(f'images by sex: {', '.join(f'{name} {sexes[name]}' for name in (*cxrgaze.attributes.SEXES, 'unknown'))}')
@@ -411,6 +562,36 @@ def _cut(
 
     print(f'fixations cut by the crop: {outside} of {len(shown)} on the image in {len(heatmaps)} train readings, mean {numpy.mean(losses):.1%} of each gaze heatmap')
 
+def _detect(
+    directory: pathlib.Path,
+    averages: dict[tuple[str, str, str, str], cxrgaze.bootstrap.Replicates],
+    records: list[dict[str, str]],
+    tallies: dict[str, collections.Counter[str]]
+) -> dict[str, cxrgaze.bootstrap.Detection]:
+
+    first, second = _HYPOTHESES[0]
+    certainty = str(cxrgaze.labels.THRESHOLD)
+    contrast = cxrgaze.bootstrap.difference(averages[first, 'model', certainty, 'auc'], averages[second, 'model', certainty, 'auc'])
+    pairs = collections.Counter(disease for _, _, disease, level in dict.fromkeys((row['sample'], row['patient'], row['disease'], row['certainty']) for row in records) if level == certainty)
+    summary = cxrgaze.bootstrap.summarise(contrast, [cxrgaze.labels.DISEASES.index(label) for label in pairs])
+    detections = {target: cxrgaze.bootstrap.detect(contrast, [index for index, label in enumerate(cxrgaze.labels.DISEASES) if counts[label] and pairs[label]], [math.sqrt(pairs[label] / counts[label]) for label in cxrgaze.labels.DISEASES if counts[label] and pairs[label]]) for target, counts in tallies.items()}
+
+    record = {
+        'time': datetime.datetime.now(datetime.UTC).astimezone().isoformat(timespec = 'seconds'),
+        'contrast': f'{first} - {second}',
+        'metric': 'auc',
+        'checkpoint': 'model',
+        'certainty': certainty,
+        'coverage': cxrgaze.bootstrap.COVERAGE,
+        'power': cxrgaze.bootstrap.POWER,
+        'validation': {'pairs': dict(pairs), 'error': summary.error, 'patients': summary.patients, 'seeds': summary.seeds},
+        **{target: {'pairs': dict(tallies[target]), **dataclasses.asdict(detection)} for target, detection in detections.items()}
+    }
+
+    pathlib.Path(os.path.join(directory, _EFFECT)).write_text(json.dumps(record, indent = 2), encoding = 'utf-8')
+
+    return detections
+
 def _diagnose(
     directory: pathlib.Path,
     samples: list[cxrgaze.evaluation.Sample],
@@ -441,6 +622,36 @@ def _diagnose(
 
     return operations, summary
 
+def _discrimination(
+    outcomes: list[dict[str, str]],
+    patients: list[str],
+    draws: cxrgaze.bootstrap.Draws
+) -> dict[tuple[str, str, str, str], cxrgaze.bootstrap.Replicates]:
+
+    images = list(dict.fromkeys((row['sample'], row['patient']) for row in outcomes))
+    positions = {image: index for index, image in enumerate(images)}
+    indices = {patient: index for index, patient in enumerate(patients)}
+    labels = numpy.zeros((len(images), len(cxrgaze.labels.DISEASES)), dtype = numpy.bool)
+    scores = {}
+
+    for row in outcomes:
+
+        position, column = positions[row['sample'], row['patient']], cxrgaze.labels.DISEASES.index(row['disease'])
+        labels[position, column] = row['label'] == '1'
+        scores.setdefault((row['arm'], row['checkpoint']), numpy.zeros((len(_SEEDS), len(images), len(cxrgaze.labels.DISEASES)), dtype = numpy.float32))[_SEEDS.index(int(row['seed'])), position, column] = float(row['probability'])
+
+    weights = draws.patients[:, [indices[patient] for _, patient in images]]
+    ones = numpy.ones((1, len(images)), dtype = numpy.int64)
+    averages = {}
+
+    with concurrent.futures.ProcessPoolExecutor() as executor:
+
+        futures = {key: [executor.submit(cxrgaze.bootstrap.auroc, labels, values, weights[start:start + _PORTION]) for start in range(0, len(weights), _PORTION)] for key, values in scores.items()}
+
+        for (arm, checkpoint), values in _track(scores.items(), 'Bootstrapping AUROC.', total = len(scores)): averages[arm, checkpoint, '', 'auroc'] = cxrgaze.bootstrap.average(cxrgaze.bootstrap.auroc(labels, values, ones), numpy.concatenate([future.result() for future in futures[arm, checkpoint]]), draws.seeds)
+
+    return averages
+
 def _donors(
     readings: list[cxrgaze.reflacx.Reading],
     shuffled: dict[str, str],
@@ -454,6 +665,34 @@ def _donors(
     print(f'shuffled donors (seed {_SEED}): {len(shuffled)} train readings, same patient: {sum(patients[recipient] == patients[donor] for recipient, donor in shuffled.items())}')
     print(f'matched donors (seed {_SEED}): {len(matched)} train readings in {len(set(patterns.values()))} patterns, exact: {sum(patterns[recipient] == patterns[donor] for recipient, donor in matched.items())}, same patient: {sum(patients[recipient] == patients[donor] for recipient, donor in matched.items())}')
 
+def _effect(
+    output: pathlib.Path
+) -> dict[str, float]:
+
+    path = pathlib.Path(os.path.join(output, _ANALYSIS, 'validation', _EFFECT))
+
+    if not path.is_file(): raise cxrgaze.evaluation.EvaluationError(f'{_ANALYSIS}/validation/{_EFFECT} is missing; run cxrgaze analyse validation first')
+
+    record = json.loads(path.read_text(encoding = 'utf-8'))
+
+    return {target: float(record[target]['effect']) for target in _TESTS}
+
+def _estimates(
+    averages: dict[tuple[str, str, str, str], cxrgaze.bootstrap.Replicates]
+) -> list[dict[str, object]]:
+
+    estimands = dict(averages)
+
+    for first, second in _CONTRASTS:
+
+        for (source, checkpoint, certainty, metric), replicates in averages.items():
+
+            if source == first and (baseline := averages.get((second, checkpoint if second in cxrgaze.training.ARMS else '', certainty, metric))): estimands[f'{first} - {second}', checkpoint, certainty, metric] = cxrgaze.bootstrap.difference(replicates, baseline)
+
+    scopes = [(disease, excluded, [index for index, label in enumerate(cxrgaze.labels.DISEASES) if (label == disease if disease else label != excluded)]) for disease, excluded in [('', ''), *(('', label) for label in _EXCLUSIONS), *((label, '') for label in cxrgaze.labels.DISEASES)]]
+
+    return [{'estimand': estimand, 'metric': metric, 'checkpoint': checkpoint, 'certainty': certainty, 'disease': disease, 'excluded': excluded, **dataclasses.asdict(cxrgaze.bootstrap.summarise(replicates, columns))} for (estimand, checkpoint, certainty, metric), replicates in estimands.items() for disease, excluded, columns in scopes if not numpy.isnan(replicates.estimate[0, columns]).all()]
+
 def _evaluate(
     namespace: argparse.Namespace
 ) -> int:
@@ -464,7 +703,7 @@ def _evaluate(
         limits = _limits(settings.cxrgaze_output_directory, namespace.target)
         runs = _runs(settings.cxrgaze_output_directory)
 
-        samples, images, pairs, statics = _gather(settings, namespace.target)
+        samples, images, pairs, statics, humans = _gather(settings, namespace.target)
 
     except (cxrgaze.configuration.ConfigurationError, cxrgaze.reflacx.REFLACXError, cxrgaze.split.SplitError, cxrgaze.attributes.MIMICError, cxrgaze.vindrcxr.VinDrCXRError, cxrgaze.evaluation.EvaluationError) as error:
 
@@ -492,7 +731,9 @@ def _evaluate(
             scores[arm, seed, checkpoint] = _score(executor, pairs, cxrgaze.explanations.draw(classifier, images[positions])[rows, columns])
 
         for name, explanations in _track(statics.items(), 'Scoring static maps', total = len(statics)): scores[name, None, None] = _score(executor, pairs, explanations)
+        for name, (indices, explanations) in _track(humans.items(), 'Scoring reader heatmaps', total = len(humans)): scores[name, None, None] = cxrgaze.evaluation.collect(indices, _score(executor, [pairs[index] for index in indices], explanations), len(pairs))
 
+    pairs, scores = cxrgaze.evaluation.merge(pairs, scores)
     directory = pathlib.Path(os.path.join(settings.cxrgaze_output_directory, _EVALUATION, namespace.target))
     _record(directory, samples, pairs, scores, predictions)
     thresholds, localisation = _localise(directory, pairs, scores, limits)
@@ -501,10 +742,31 @@ def _evaluate(
     if limits is None: pathlib.Path(os.path.join(directory, _THRESHOLDS)).write_text(json.dumps({'iou': thresholds, 'youden': operations}, indent = 2), encoding = 'utf-8')
 
     print(f'{_EVALUATION}/{namespace.target}: {len(samples)} images ({len({sample.patient for sample in samples})} patients), pairs: {', '.join(f'{count}' if certainty is None else f'{count} at certainty >= {certainty}' for certainty, count in collections.Counter(pair.certainty for pair in pairs).items())}, checkpoints: {len(runs)}, static maps: {len(statics)}, device {device.type}')
-    print(f'IoU thresholds ({'chosen on' if limits is None else 'from'} validation): {', '.join(f'{label} {value:g}' for label, value in thresholds.items())}')
+    print(f'IoU. thresholds ({'chosen on' if limits is None else 'from'} validation): {', '.join(f'{label} {value:g}' for label, value in thresholds.items())}')
     print()
 
-    for (source, checkpoint), values in localisation.items(): print(f'{source}{'' if checkpoint is None else f', {checkpoint}'}: lesion-prior AUC {values['auc']:.3f}, plain AUC {values['plain']:.3f}, mIoU {values['iou']:.3f}, hit rate {values['hit']:.3f}{_classification(classification.get((source, checkpoint)))}')
+    for (source, checkpoint), values in localisation.items(): print(f'{source}{'' if checkpoint is None else f', {checkpoint}'}: lesion-prior AUC. {values['auc']:.3f}, plain AUC. {values['plain']:.3f}, mIoU. {values['iou']:.3f}, hit rate {values['hit']:.3f}{_classification(classification.get((source, checkpoint)))}')
+
+    return 0
+
+def _export(
+    _: argparse.Namespace
+) -> int:
+
+    try:
+
+        settings = cxrgaze.configuration.load()
+
+    except cxrgaze.configuration.ConfigurationError as error:
+
+        print(f'ERROR: {error}', file = sys.stderr)
+
+        return 1
+
+    copies = cxrgaze.export.collect(settings.cxrgaze_output_directory)
+    counts = collections.Counter(f'{copy.parent.parent.name}/{copy.parent.name}' for copy in copies)
+
+    print(f'{cxrgaze.export.FOLDER}: {', '.join(f'{name} {count}' for name, count in counts.items()) or 'no aggregates'}, and README.md')
 
     return 0
 
@@ -519,24 +781,31 @@ def _folder(
 def _gather(
     settings: cxrgaze.configuration.Settings,
     target: str
-) -> tuple[list[cxrgaze.evaluation.Sample], numpy.typing.NDArray[numpy.uint8], list[cxrgaze.evaluation.Pair], dict[str, numpy.typing.NDArray[numpy.floating]]]:
+) -> tuple[list[cxrgaze.evaluation.Sample], numpy.typing.NDArray[numpy.uint8], list[cxrgaze.evaluation.Pair], dict[str, numpy.typing.NDArray[numpy.floating]], dict[str, tuple[list[int], numpy.typing.NDArray[numpy.float32]]]]:
 
     dataset = settings.cxrgaze_dataset_directory
     readings = cxrgaze.reflacx.read(dataset)
     splits = cxrgaze.split.assign(readings, generator = numpy.random.default_rng(cxrgaze.split.SEED))
     train = [reading for reading in readings if splits.get(reading.reading) == 'train']
-    members = [reading for reading in readings if splits.get(reading.reading) == target]
+    members = [reading for reading in readings if (reading.phase != cxrgaze.reflacx.MAIN if target == 'readers' else splits.get(reading.reading) == target)]
     ellipses = {reading.reading: cxrgaze.ellipses.read(dataset, reading) for reading in _track([*train, *members], 'Reading ellipses')}
     fixations = {reading.reading: cxrgaze.fixations.read(dataset, reading) for reading in _track(train, 'Reading fixations') if reading.gaze}
     attributes = cxrgaze.attributes.read(dataset, train)
     alternatives = {'pa': cxrgaze.priors.lesion([reading for reading in train if attributes[reading.reading].view == 'PA'], ellipses)}
     folder = pathlib.Path(os.path.join(settings.cxrgaze_cache_directory, cxrgaze.vindrcxr.FOLDER))
 
+    humans = {}
+
     if target == 'external':
 
         radiographs = cxrgaze.vindrcxr.describe(dataset, cxrgaze.vindrcxr.read(folder))
         alternatives['box'] = cxrgaze.priors.box([radiograph for radiograph in radiographs if radiograph.split == 'train'], cxrgaze.boxes.read(dataset, 'train'))
         samples, images, pairs = _vindrcxr(folder, [radiograph for radiograph in radiographs if radiograph.split == 'test'], cxrgaze.boxes.read(dataset, 'test'), _lesions(train, ellipses, alternatives))
+
+    elif target == 'readers':
+
+        samples, images, pairs, owners = _readers(pathlib.Path(os.path.join(settings.cxrgaze_cache_directory, cxrgaze.reflacx.FOLDER)), members, ellipses, _lesions(train, ellipses, alternatives))
+        humans = _humans(dataset, members, owners)
 
     else:
 
@@ -546,7 +815,23 @@ def _gather(
 
     overall, specific = cxrgaze.priors.gaze(_track([reading for reading in train if reading.gaze], 'Drawing gaze priors'), fixations)
 
-    return samples, images, pairs, _statics(pairs, overall, specific)
+    return samples, images, pairs, _statics(pairs, overall, specific), humans
+
+def _humans(
+    dataset: pathlib.Path,
+    readings: list[cxrgaze.reflacx.Reading],
+    owners: list[cxrgaze.reflacx.Reading]
+) -> dict[str, tuple[list[int], numpy.typing.NDArray[numpy.float32]]]:
+
+    heatmaps = {reading.reading: cxrgaze.fixations.draw(cxrgaze.fixations.read(dataset, reading), reading) for reading in _track(readings, 'Drawing reader heatmaps') if reading.gaze}
+    links = [(index, other.reading) for index, owner in enumerate(owners) for other in readings if other.image == owner.image and other.reading != owner.reading and other.reading in heatmaps]
+
+    if not links: return {}
+
+    indices = [index for index, _ in links]
+    maps = numpy.stack([heatmaps[reading] for _, reading in links]).astype(numpy.float32)
+
+    return {'human': (indices, maps), 'human ceiling': (indices, cxrgaze.explanations.coarsen(maps))}
 
 def _lesions(
     readings: list[cxrgaze.reflacx.Reading],
@@ -571,12 +856,50 @@ def _limits(
     path = pathlib.Path(os.path.join(output, _EVALUATION, 'validation', _THRESHOLDS))
 
     if not path.is_file(): raise cxrgaze.evaluation.EvaluationError(f'{_THRESHOLDS} of the validation is missing; run cxrgaze evaluate validation first')
+    _effect(output)
 
     record = json.loads(path.read_text(encoding = 'utf-8'))
     thresholds = {label: float(value) for label, value in record['iou'].items()}
     operations = {(entry['arm'], int(entry['seed']), entry['checkpoint']): tuple(float(entry['thresholds'][label]) for label in cxrgaze.labels.DISEASES) for entry in record['youden']}
 
     return thresholds, operations
+
+def _localisation(
+    records: list[dict[str, str]],
+    patients: list[str],
+    draws: cxrgaze.bootstrap.Draws,
+    thresholds: dict[str, float]
+) -> dict[tuple[str, str, str, str], cxrgaze.bootstrap.Replicates]:
+
+    names = ('auc', 'pa', 'box', 'outside', 'plain', 'iou', 'hit')
+    keys = list(dict.fromkeys((row['sample'], row['patient'], row['disease'], row['certainty']) for row in records))
+    positions = {key: index for index, key in enumerate(keys)}
+    indices = {patient: index for index, patient in enumerate(patients)}
+    tables = {}
+
+    for row in records:
+
+        table = tables.setdefault((row['source'], row['checkpoint']), numpy.full((len(_SEEDS) if row['seed'] else 1, len(keys), len(names)), numpy.nan))
+        table[_SEEDS.index(int(row['seed'])) if row['seed'] else 0, positions[row['sample'], row['patient'], row['disease'], row['certainty']], :] = [float(value) if (value := row[f'iou {thresholds[row['disease']]:g}' if name == 'iou' else name]) else math.nan for name in names]
+
+    averages = {}
+
+    for certainty in dict.fromkeys(key[3] for key in keys):
+
+        members = [index for index, key in enumerate(keys) if key[3] == certainty]
+        diseases = numpy.array([cxrgaze.labels.DISEASES.index(keys[member][2]) for member in members], dtype = numpy.intp)
+        weights = draws.patients[:, [indices[keys[member][1]] for member in members]]
+        ones = numpy.ones((1, len(members)), dtype = numpy.int64)
+
+        for (source, checkpoint), table in _track(tables.items(), f'Bootstrapping localisation{f' at certainty {certainty}' if certainty else ''}', total = len(tables)):
+
+            for position, name in enumerate(names):
+
+                if numpy.isnan(scores := table[:, members, position]).all(): continue
+
+                averages[source, checkpoint, certainty, name] = cxrgaze.bootstrap.average(cxrgaze.bootstrap.mean(scores, diseases, ones), cxrgaze.bootstrap.mean(scores, diseases, weights), draws.seeds if source in cxrgaze.training.ARMS else None)
+
+    return averages
 
 def _localise(
     directory: pathlib.Path,
@@ -657,6 +980,46 @@ def _push(
     print(f'gaze heatmaps pushed out by the augmentation ({cxrgaze.training.EPOCHS} draws per train reading, seed {_SEED}): mean {numpy.mean(gaze):.1%}, at most {max(gaze, default = math.nan):.1%}')
 
     for label, shares in lesions.items(): print(f'{label} ellipse masks pushed out by the augmentation: mean {numpy.mean(shares):.1%}, wholly in {numpy.mean(numpy.array(shares) == 1):.1%} of draws')
+
+def _read(
+    output: pathlib.Path,
+    target: str,
+    *names: str
+) -> str:
+
+    path = pathlib.Path(os.path.join(output, _EVALUATION, target, *names))
+
+    if not path.is_file(): raise cxrgaze.evaluation.EvaluationError(f'{'/'.join((_EVALUATION, target, *names))} is missing; run cxrgaze evaluate {target} first')
+
+    return path.read_text(encoding = 'utf-8')
+
+def _readers(
+    cache: pathlib.Path,
+    readings: list[cxrgaze.reflacx.Reading],
+    ellipses: dict[str, list[cxrgaze.ellipses.Ellipse]],
+    lesions: cxrgaze.evaluation.Lesions
+) -> tuple[list[cxrgaze.evaluation.Sample], numpy.typing.NDArray[numpy.uint8], list[cxrgaze.evaluation.Pair], list[cxrgaze.reflacx.Reading]]:
+
+    groups = [[reading for reading in readings if reading.image == image] for image in dict.fromkeys(reading.image for reading in readings)]
+    samples = [cxrgaze.evaluation.Sample(sample = group[0].image, patient = group[0].patient, labels = tuple(cxrgaze.evaluation.agree(group, label, cxrgaze.labels.THRESHOLD) for label in cxrgaze.labels.DISEASES)) for group in groups]
+    images = numpy.stack([cxrgaze.reflacx.fetch(cache, group[0]) for group in _track(groups, 'Reading images')])
+    pairs = []
+    owners = []
+
+    for index, group in enumerate(_track(groups, 'Drawing masks')):
+
+        region = cxrgaze.geometry.region(group[0].width, group[0].height)
+
+        for certainty, label in itertools.product(_CERTAINTIES, cxrgaze.labels.DISEASES):
+
+            if not cxrgaze.evaluation.agree(group, label, certainty): continue
+
+            priors, frequency = cxrgaze.evaluation.weigh(lesions, label, certainty)
+            masks = [(reading, mask) for reading in group if (reading.certainties[label] or 0) >= certainty and (mask := cxrgaze.ellipses.draw(ellipses[reading.reading], label, reading, certainty = certainty)).any()]
+            pairs.extend(cxrgaze.evaluation.Pair(sample = index, disease = label, certainty = certainty, mask = mask, region = region, priors = priors, frequency = frequency) for _, mask in masks)
+            owners.extend(reading for reading, _ in masks)
+
+    return samples, images, pairs, owners
 
 def _record(
     directory: pathlib.Path,
@@ -759,6 +1122,73 @@ def _score(
 
     return [scores[index] for index in range(len(pairs))]
 
+def _sequence(
+    directory: pathlib.Path,
+    averages: dict[tuple[str, str, str, str], cxrgaze.bootstrap.Replicates],
+    primary: str,
+    effect: float
+) -> list[dict[str, object]]:
+
+    columns = list(range(len(cxrgaze.labels.DISEASES)))
+    rows: list[dict[str, object]] = []
+    confirmed = True
+
+    for index, (first, second) in enumerate(_HYPOTHESES):
+
+        summary = cxrgaze.bootstrap.summarise(cxrgaze.bootstrap.difference(averages[first, 'model', primary, 'auc'], averages[second, 'model', primary, 'auc']), columns)
+        rows.append({'hypothesis': f'H{index + 1}', 'contrast': f'{first} - {second}', 'metric': 'auc', 'disease': '', 'estimate': summary.estimate, 'lower': summary.lower, 'upper': summary.upper, 'effect': effect, 'status': 'confirmatory' if confirmed else 'exploratory', 'success': int(summary.lower > 0), 'verdict': cxrgaze.bootstrap.judge(summary, effect)})
+        confirmed = confirmed and summary.lower > 0
+
+    first, second = _HYPOTHESES[0]
+    summary = cxrgaze.bootstrap.summarise(cxrgaze.bootstrap.difference(averages[first, 'model', '', 'auroc'], averages[second, 'model', '', 'auroc']), [cxrgaze.labels.DISEASES.index(_SECONDARY)])
+    rows.append({'hypothesis': 'secondary', 'contrast': f'{first} - {second}', 'metric': 'auroc', 'disease': _SECONDARY, 'estimate': summary.estimate, 'lower': summary.lower, 'upper': summary.upper, 'effect': '', 'status': 'secondary', 'success': int(summary.lower > 0), 'verdict': ''})
+
+    _write(pathlib.Path(os.path.join(directory, 'hypotheses.csv')), rows)
+
+    return rows
+
+def _subgroups(
+    directory: pathlib.Path,
+    records: list[dict[str, str]],
+    patients: list[str],
+    draws: cxrgaze.bootstrap.Draws,
+    bands: dict[tuple[str, str, str], dict[str, str]]
+) -> list[dict[str, object]]:
+
+    keys = list(dict.fromkeys((row['sample'], row['patient'], row['disease'], row['certainty']) for row in records if (row['sample'], row['disease'], row['certainty']) in bands))
+    positions = {key: index for index, key in enumerate(keys)}
+    indices = {patient: index for index, patient in enumerate(patients)}
+    scores = {source: numpy.full((len(_SEEDS), len(keys)), numpy.nan) for source in dict.fromkeys(source for hypothesis in _HYPOTHESES for source in hypothesis)}
+
+    for row in records:
+
+        if row['source'] in scores and row['checkpoint'] == 'model' and (row['sample'], row['disease'], row['certainty']) in bands: scores[row['source']][_SEEDS.index(int(row['seed'])), positions[row['sample'], row['patient'], row['disease'], row['certainty']]] = float(row['auc'])
+
+    diseases = numpy.array([cxrgaze.labels.DISEASES.index(key[2]) for key in keys], dtype = numpy.intp)
+    weights = draws.patients[:, [indices[key[1]] for key in keys]]
+    values = {name: sorted({levels[name] for levels in bands.values() if name in levels}) for name in ('view', 'sex')}
+    orders = [*((name, level) for name, names in _TERTILES.items() for level in names), *(('view', level) for level in values['view']), *(('sex', level) for level in values['sex']), *(('age', level) for level in cxrgaze.attributes.BANDS)]
+
+    rows: list[dict[str, object]] = []
+
+    for name, level in orders:
+
+        members = [index for index, key in enumerate(keys) if bands.get((key[0], key[2], key[3]), {}).get(name) == level]
+
+        if not members: continue
+
+        ones = numpy.ones((1, len(members)), dtype = numpy.int64)
+        averages = {source: cxrgaze.bootstrap.average(cxrgaze.bootstrap.mean(table[:, members], diseases[members], ones), cxrgaze.bootstrap.mean(table[:, members], diseases[members], weights[:, members]), draws.seeds) for source, table in scores.items()}
+
+        for first, second in _HYPOTHESES:
+
+            summary = cxrgaze.bootstrap.summarise(cxrgaze.bootstrap.difference(averages[first], averages[second]), list(range(len(cxrgaze.labels.DISEASES))))
+            rows.append({'estimand': f'{first} - {second}', 'subgroup': name, 'level': level, 'pairs': len(members), 'patients': len({keys[member][1] for member in members}), 'estimate': summary.estimate, 'lower': summary.lower, 'upper': summary.upper, 'error': summary.error})
+
+    if rows: _write(pathlib.Path(os.path.join(directory, 'subgroups.csv')), rows)
+
+    return rows
+
 def _statics(
     pairs: list[cxrgaze.evaluation.Pair],
     overall: numpy.typing.NDArray[numpy.float64],
@@ -849,9 +1279,9 @@ def _train(
     print(f'{folder.as_posix()}: arm {namespace.arm}, weight {weight:g}, seed {namespace.seed}, device {device.type}')
     print(f'readings: train {len(groups['train'])}, validation {len(groups['validation'])}, with gaze heatmaps {len(heatmaps)}')
     print()
-    print(f'best epoch: {best + 1} of {len(epochs)}, validation macro AUROC: {numpy.mean(epochs[best].aurocs):.3f}')
+    print(f'best epoch: {best + 1} of {len(epochs)}, validation macro AUROC.: {numpy.mean(epochs[best].aurocs):.3f}')
 
-    for label, value in zip(cxrgaze.labels.DISEASES, epochs[best].aurocs, strict = True): print(f'{label} validation AUROC: {value:.3f}')
+    for label, value in zip(cxrgaze.labels.DISEASES, epochs[best].aurocs, strict = True): print(f'{label} validation AUROC.: {value:.3f}')
 
     return 0
 
@@ -864,9 +1294,9 @@ def _trial(
 
     print()
 
-    for index, label in enumerate(cxrgaze.labels.DISEASES): print(f'{label} AUROC of the provisional model: {', '.join(f'{name} {values[index]:.3f}' for name, values in aurocs.items())}')
+    for index, label in enumerate(cxrgaze.labels.DISEASES): print(f'{label} AUROC. of the provisional model: {', '.join(f'{name} {values[index]:.3f}' for name, values in aurocs.items())}')
 
-    print(f'macro AUROC of the provisional model: {', '.join(f'{name} {numpy.mean(values):.3f}' for name, values in aurocs.items())}')
+    print(f'macro AUROC. of the provisional model: {', '.join(f'{name} {numpy.mean(values):.3f}' for name, values in aurocs.items())}')
 
 def _vindrcxr(
     folder: pathlib.Path,
