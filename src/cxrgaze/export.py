@@ -1,0 +1,73 @@
+"""Aggregates that may leave the server: the files of every evaluation and analysis without their per-image rows, with a description of their columns."""
+
+import os
+import pathlib
+import shutil
+
+# Folder of the export under the output directory, and the folders under the output directory
+# whose aggregates it gathers.
+FOLDER = 'export'
+SOURCES = ('evaluation', 'analysis')
+
+# Description of the exported files, written next to them.
+README = """# cxrgaze aggregates
+
+Aggregates of the evaluations (`evaluation/<set>/`) and analyses (`analysis/<set>/`) of the main runs. No file holds a row per image: those stay in the `rows` folders on the server. The sets are `validation` (REFLACX validation), `test` (the REFLACX test), `external` (the VinDr-CXR test) and `readers` (the REFLACX phases that every radiologist read).
+
+Map sources are the arms (`paired`, `shuffled`, `matched`, `averaged` and `free`, each with ten seeds and the checkpoints `model`, the best validation epoch, and `last`) and the static maps (`lesion prior`, `gaze prior`, `global gaze prior`, `centre`, `uniform`, the 7 by 7 `ceiling` and, on `readers`, the other readers' gaze as `human` and `human ceiling`). Localisation metrics:
+
+- `auc`: lesion-prior-weighted AUC., the primary metric;
+- `pa`: the same with the lesion prior of the training readings of posteroanterior images;
+- `box`: the same with the prior of the VinDr-CXR training boxes (`external` only);
+- `outside`: the earlier definition, with negatives outside the mask weighted by the pixel frequency;
+- `plain`: the pixel AUC. over the image region;
+- `iou`: the IoU. at the threshold chosen on validation;
+- `hit`: whether the maximum of the map lies in the mask.
+
+## evaluation/<set>/
+
+- `localisation.csv`: source, seed, checkpoint, certainty (REFLACX, 3 or 4), disease, pairs, and the mean of each localisation metric over the pairs.
+- `classification.csv`: arm, seed, checkpoint, disease, samples, positives, auroc, brier, and the threshold, sensitivity and specificity at the operating point chosen on validation.
+- `calibration.csv`: arm, seed, checkpoint, disease, bin (deciles of the predicted risk), predicted and observed.
+- `thresholds.json` (`validation` only): the IoU. threshold of each disease and the operating point of each arm, seed and checkpoint.
+
+## analysis/<set>/
+
+Means and contrasts with a two-way bootstrap over patients and seeds (10,000 replicates, percentile intervals at 95 %).
+
+- `estimates.csv`: estimand (a source, or a contrast such as `paired - matched`), metric (the localisation metrics, or `auroc`), checkpoint, certainty, disease (empty for the mean over diseases), excluded (the disease left out of that mean, if any), estimate, lower, upper, error (standard error), patients (standard error with only patients drawn) and seeds (with only seeds drawn).
+- `hypotheses.csv` (`test` and `external`): hypothesis (H1 to H3, then the secondary one), contrast, metric, disease, estimate, lower, upper, effect (the minimum detectable effect), status (confirmatory, exploratory or secondary), success (lower limit above 0) and verdict.
+- `subgroups.csv` (`test` and `external`): estimand, subgroup (size, typicality, view, sex or age), level, pairs, patients, estimate, lower, upper and error.
+- `mde.json` (`validation` only): the minimum detectable effect of each test set with its inputs and the time it was computed.
+"""
+
+def collect(
+    output: pathlib.Path
+) -> list[pathlib.Path]:
+
+    """Copies the aggregates of every evaluation and analysis into the export folder.
+
+    Only the files directly in a set's folder are copied, so the per-image
+    rows in its rows folder are not. The folder gets README as README.md.
+
+    Args:
+        output: Output directory (CXRGAZE_OUTPUT_DIRECTORY).
+
+    Returns:
+        The copies, in the export folder.
+    """
+
+    folder = pathlib.Path(os.path.join(output, FOLDER))
+    copies = []
+
+    for source in sorted(path for name in SOURCES for path in pathlib.Path(os.path.join(output, name)).glob('*/*') if path.is_file()):
+
+        copy = pathlib.Path(os.path.join(folder, source.parent.parent.name, source.parent.name, source.name))
+        copy.parent.mkdir(parents = True, exist_ok = True)
+        shutil.copy2(source, copy)
+        copies.append(copy)
+
+    folder.mkdir(parents = True, exist_ok = True)
+    pathlib.Path(os.path.join(folder, 'README.md')).write_text(README, encoding = 'utf-8')
+
+    return copies

@@ -35,6 +35,7 @@ import cxrgaze.donors
 import cxrgaze.ellipses
 import cxrgaze.evaluation
 import cxrgaze.explanations
+import cxrgaze.export
 import cxrgaze.fixations
 import cxrgaze.geometry
 import cxrgaze.labels
@@ -179,6 +180,8 @@ def _build() -> argparse.ArgumentParser:
     analysis = commands.add_parser('analyse', help = 'bootstrap the scores of an evaluation into means and contrasts with intervals')
     analysis.add_argument('target', choices = _TARGETS, help = 'validation, the REFLACX test (test), the VinDr-CXR test (external) or the REFLACX phases that every radiologist read (readers), once evaluated')
     analysis.set_defaults(handler = _analyse)
+    exporting = commands.add_parser('export', help = 'copy the aggregates of every evaluation and analysis, without their per-image rows, into one folder')
+    exporting.set_defaults(handler = _export)
 
     return parser
 
@@ -743,6 +746,27 @@ def _evaluate(
     print()
 
     for (source, checkpoint), values in localisation.items(): print(f'{source}{'' if checkpoint is None else f', {checkpoint}'}: lesion-prior AUC. {values['auc']:.3f}, plain AUC. {values['plain']:.3f}, mIoU. {values['iou']:.3f}, hit rate {values['hit']:.3f}{_classification(classification.get((source, checkpoint)))}')
+
+    return 0
+
+def _export(
+    _: argparse.Namespace
+) -> int:
+
+    try:
+
+        settings = cxrgaze.configuration.load()
+
+    except cxrgaze.configuration.ConfigurationError as error:
+
+        print(f'ERROR: {error}', file = sys.stderr)
+
+        return 1
+
+    copies = cxrgaze.export.collect(settings.cxrgaze_output_directory)
+    counts = collections.Counter(f'{copy.parent.parent.name}/{copy.parent.name}' for copy in copies)
+
+    print(f'{cxrgaze.export.FOLDER}: {', '.join(f'{name} {count}' for name, count in counts.items()) or 'no aggregates'}, and README.md')
 
     return 0
 

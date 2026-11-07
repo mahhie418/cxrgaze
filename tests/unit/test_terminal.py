@@ -601,3 +601,27 @@ class TestTerminalCommandAnalyse:
 
         assert output.out == ''
         assert output.err == 'ERROR: evaluation/test/rows/pairs.csv is missing; run cxrgaze evaluate test first\n'
+
+class TestTerminalCommandExport:
+
+    def test_files(
+        self,
+        tmp_path: pathlib.Path,
+        monkeypatch: pytest.MonkeyPatch,
+        capsys: pytest.CaptureFixture[str]
+    ) -> None:
+
+        record(tmp_path, 'test')
+
+        monkeypatch.chdir(tmp_path)
+        monkeypatch.setenv('CXRGAZE_DATASET_DIRECTORY', str(tmp_path))
+        monkeypatch.setenv('CXRGAZE_COHORT_DIRECTORY', str(tmp_path))
+        monkeypatch.setenv('CXRGAZE_CACHE_DIRECTORY', str(tmp_path))
+        monkeypatch.setenv('CXRGAZE_OUTPUT_DIRECTORY', str(tmp_path))
+
+        assert cxrgaze.terminal.main(['export']) == 0
+
+        output = capsys.readouterr()
+
+        assert output.out == 'export: evaluation/validation 1, and README.md\n'
+        assert not pathlib.Path(os.path.join(tmp_path, 'export', 'evaluation', 'test')).exists()
