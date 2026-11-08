@@ -31,6 +31,7 @@ import cxrgaze.classification
 import cxrgaze.classifier
 import cxrgaze.cohort
 import cxrgaze.configuration
+import cxrgaze.diagnosis
 import cxrgaze.donors
 import cxrgaze.ellipses
 import cxrgaze.evaluation
@@ -98,6 +99,9 @@ _CHUNK = 16
 # effect that the analysis of validation writes and the evaluation of each test set requires.
 _ANALYSIS = 'analysis'
 _EFFECT = 'mde.json'
+
+# Folder of the diagnostics under the output directory.
+_DIAGNOSIS = 'diagnosis'
 
 # Hypotheses on each test set in their fixed order, each a map source minus another: the paired
 # arm against the matched, the shuffled and the averaged arms. The first gives the minimum
@@ -185,6 +189,8 @@ def _build() -> argparse.ArgumentParser:
     analysis = commands.add_parser('analyse', help = 'bootstrap the scores of an evaluation into means and contrasts with intervals')
     analysis.add_argument('target', choices = _TARGETS, help = 'validation, the REFLACX test (test), the VinDr-CXR test (external) or the REFLACX phases that every radiologist read (readers), once evaluated')
     analysis.set_defaults(handler = _analyse)
+    diagnosis = commands.add_parser('diagnose', help = 'check on validation whether the gaze reaches the maps that the evaluation scores')
+    diagnosis.set_defaults(handler = _diagnose)
     exporting = commands.add_parser('export', help = 'copy the aggregates of every evaluation and analysis, without their per-image rows, into one folder')
     exporting.set_defaults(handler = _export)
 
@@ -600,6 +606,76 @@ def _detect(
 
     return detections
 
+def _diagnose(
+    _: argparse.Namespace
+) -> int:
+
+    try:
+
+        settings = cxrgaze.configuration.load()
+        output = settings.cxrgaze_output_directory
+        runs = _runs(output)
+        thresholds = {str(label): float(value) for label, value in json.loads(_read(output, 'validation', _THRESHOLDS))['iou'].items()}
+        samples, images, pairs = _gather(settings, 'validation')[:3]
+        heatmaps = cxrgaze.diagnosis.pool(_heatmaps(settings.cxrgaze_dataset_directory, samples))
+
+    except (cxrgaze.configuration.ConfigurationError, cxrgaze.evaluation.EvaluationError, cxrgaze.reflacx.REFLACXError, cxrgaze.split.SplitError, cxrgaze.attributes.MIMICError, cxrgaze.vindrcxr.VinDrCXRError) as error:
+
+        print(f'ERROR: {error}', file = sys.stderr)
+
+        return 1
+
+    device = torch.device('cuda' if torch.cuda.is_available() else 'cpu')
+    primary = [pair for pair in pairs if pair.certainty == cxrgaze.labels.THRESHOLD]
+    counts = collections.Counter(pair.disease for pair in primary)
+    gazed = [index for index in range(len(samples)) if heatmaps[index, :, :].any()]
+
+    maps = []
+    reaches = []
+    summary: dict[tuple[str, str, str], list[float]] = {}
+
+    with concurrent.futures.ProcessPoolExecutor() as executor:
+
+        for arm, seed, checkpoint, path in _track(runs, 'Diagnosing checkpoints'):
+
+            classifier = cxrgaze.classifier.Classifier(weights = None).to(device)
+
+            classifier.load_state_dict(torch.load(path, map_location = device, weights_only = True))
+
+            activations = cxrgaze.explanations.activate(classifier, images)
+            attention = cxrgaze.explanations.attend(activations)
+            rectified = numpy.maximum(activations, 0)
+            run = {'arm': arm, 'seed': seed, 'checkpoint': checkpoint}
+
+            for name, explanations in (('mean', rectified.mean(axis = 1)), ('attention', attention)):
+
+                means = cxrgaze.evaluation.average(primary, _score(executor, primary, cxrgaze.explanations.enlarge(explanations)[[pair.sample for pair in primary]]), cxrgaze.labels.THRESHOLD)
+                maps.extend(run | {'map': name, 'disease': label, 'pairs': counts[label], 'auc': values['auc'], 'plain': values['plain'], 'iou': values[f'iou {thresholds[label]:g}'], 'hit': values['hit']} for label, values in means.items())
+                summary.setdefault((arm, checkpoint, name), []).append(float(numpy.mean([values['auc'] for values in means.values()])))
+
+            members = {label: [pair.sample for pair in primary if pair.disease == label and pair.sample in gazed] for label in cxrgaze.labels.DISEASES}
+            correlations = {label: cxrgaze.diagnosis.reach(rectified[indices, cxrgaze.labels.DISEASES.index(label)], heatmaps[indices]) for label, indices in members.items() if indices}
+
+            overall = cxrgaze.diagnosis.reach(attention[gazed], heatmaps[gazed])
+
+            reaches.append(run | {'map': 'attention', 'disease': '', 'pairs': len(gazed), 'correlation': overall})
+            reaches.extend(run | {'map': 'disease', 'disease': label, 'pairs': len(members[label]), 'correlation': value} for label, value in correlations.items())
+            summary.setdefault((arm, checkpoint, 'reach'), []).append(overall)
+            summary.setdefault((arm, checkpoint, 'disease'), []).append(float(numpy.nanmean(list(correlations.values()))))
+
+    directory = pathlib.Path(os.path.join(output, _DIAGNOSIS, 'validation'))
+    directory.mkdir(parents = True, exist_ok = True)
+
+    _write(pathlib.Path(os.path.join(directory, 'maps.csv')), maps)
+    _write(pathlib.Path(os.path.join(directory, 'reach.csv')), reaches)
+
+    print(f'{_DIAGNOSIS}/validation: {len(samples)} images ({len(gazed)} with gaze), pairs: {len(primary)} at certainty >= {cxrgaze.labels.THRESHOLD}, checkpoints: {len(runs)}, device {device.type}')
+    print()
+
+    for arm, checkpoint in dict.fromkeys((arm, checkpoint) for arm, _, checkpoint, _ in runs): print(f'{arm}, {checkpoint}: lesion-prior AUC. of the mean map {numpy.mean(summary[arm, checkpoint, 'mean']):.3f}, of the attention {numpy.mean(summary[arm, checkpoint, 'attention']):.3f}; correlation with the gaze {numpy.mean(summary[arm, checkpoint, 'reach']):.2f} in the attention, {numpy.mean(summary[arm, checkpoint, 'disease']):.2f} in the disease maps')
+
+    return 0
+
 def _discrimination(
     outcomes: list[dict[str, str]],
     patients: list[str],
@@ -829,6 +905,15 @@ def _grade(
     summary: dict[tuple[str, str | None], dict[str, float]] = {(arm, checkpoint): {name: float(numpy.mean([values[position] for key, values in results.items() if key[0] == arm and key[2] == checkpoint])) for position, name in enumerate(('auroc', 'brier'))} for arm, _, checkpoint in results}
 
     return operations, summary
+
+def _heatmaps(
+    dataset: pathlib.Path,
+    samples: list[cxrgaze.evaluation.Sample]
+) -> numpy.typing.NDArray[numpy.float64]:
+
+    readings = {reading.reading: reading for reading in cxrgaze.reflacx.read(dataset)}
+
+    return numpy.stack([cxrgaze.fixations.draw(cxrgaze.fixations.read(dataset, readings[sample.sample]), readings[sample.sample]) if readings[sample.sample].gaze else numpy.zeros((cxrgaze.geometry.SIZE, cxrgaze.geometry.SIZE)) for sample in _track(samples, 'Drawing heatmaps')])
 
 def _humans(
     dataset: pathlib.Path,

@@ -602,6 +602,28 @@ class TestTerminalCommandAnalyse:
         assert output.out == ''
         assert output.err == 'ERROR: evaluation/test/rows/pairs.csv is missing; run cxrgaze evaluate test first\n'
 
+class TestTerminalCommandDiagnose:
+
+    def test_checkpoints(
+        self,
+        tmp_path: pathlib.Path,
+        monkeypatch: pytest.MonkeyPatch,
+        capsys: pytest.CaptureFixture[str]
+    ) -> None:
+
+        monkeypatch.chdir(tmp_path)
+        monkeypatch.setenv('CXRGAZE_DATASET_DIRECTORY', str(tmp_path))
+        monkeypatch.setenv('CXRGAZE_COHORT_DIRECTORY', str(tmp_path))
+        monkeypatch.setenv('CXRGAZE_CACHE_DIRECTORY', str(tmp_path))
+        monkeypatch.setenv('CXRGAZE_OUTPUT_DIRECTORY', str(tmp_path))
+
+        assert cxrgaze.terminal.main(['diagnose']) == 1
+
+        output = capsys.readouterr()
+
+        assert output.out == ''
+        assert output.err == 'ERROR: Checkpoints of the main runs are missing: 100\n'
+
 class TestTerminalCommandExport:
 
     def test_files(

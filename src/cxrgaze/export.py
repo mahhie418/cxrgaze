@@ -7,12 +7,12 @@ import shutil
 # Folder of the export under the output directory, and the folders under the output directory
 # whose aggregates it gathers.
 FOLDER = 'export'
-SOURCES = ('evaluation', 'analysis')
+SOURCES = ('evaluation', 'analysis', 'diagnosis')
 
 # Description of the exported files, written next to them.
 README = """# cxrgaze aggregates
 
-Aggregates of the evaluations (`evaluation/<set>/`) and analyses (`analysis/<set>/`) of the main runs. No file holds a row per image: those stay in the `rows` folders on the server. The sets are `validation` (REFLACX validation), `test` (the REFLACX test), `external` (the VinDr-CXR test) and `readers` (the REFLACX phases that every radiologist read).
+Aggregates of the evaluations (`evaluation/<set>/`), analyses (`analysis/<set>/`) and diagnostics (`diagnosis/validation/`) of the main runs. No file holds a row per image: those stay in the `rows` folders on the server. The sets are `validation` (REFLACX validation), `test` (the REFLACX test), `external` (the VinDr-CXR test) and `readers` (the REFLACX phases that every radiologist read).
 
 Map sources are the arms (`paired`, `shuffled`, `matched`, `averaged` and `free`, each with ten seeds and the checkpoints `model`, the best validation epoch, and `last`) and the static maps (`lesion prior`, `gaze prior`, `global gaze prior`, `centre`, `uniform`, the 7 by 7 `ceiling` and, on `readers`, the other readers' gaze as `human` and `human ceiling`). Localisation metrics:
 
@@ -39,6 +39,13 @@ Means and contrasts with a two-way bootstrap over patients and seeds (10,000 rep
 - `hypotheses.csv` (`test` and `external`): hypothesis (H1 to H3, then the secondary one), contrast, metric, disease, estimate, lower, upper, effect (the minimum detectable effect), status (confirmatory, exploratory or secondary), success (lower limit above 0) and verdict.
 - `subgroups.csv` (`test` and `external`): estimand, subgroup (size, typicality, view, sex or age), level, pairs, patients, estimate, lower, upper and error.
 - `mde.json` (`validation` only): the minimum detectable effect of each test set with its inputs and the time it was computed.
+
+## diagnosis/validation/
+
+Whether the gaze, which the alignment loss compares with one attention map per image, reaches the maps of each disease that the evaluation scores.
+
+- `maps.csv`: arm, seed, checkpoint, map (`mean`, the mean over the diseases of the rectified class activation maps, or `attention`, the softmax over the feature grid of the signed mean map that the loss compares with the gaze), disease, pairs, and the means of auc, plain, iou and hit over the pairs at certainty 3.
+- `reach.csv`: arm, seed, checkpoint, map (`attention` over the images with gaze, or `disease`, each disease's rectified map over its pairs at certainty 3), disease, pairs, and correlation (the mean Pearson correlation with the reading's own gaze on the 7 by 7 grid).
 """
 
 def collect(
