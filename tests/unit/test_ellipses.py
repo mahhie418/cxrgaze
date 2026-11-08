@@ -125,3 +125,15 @@ def test_ellipses_certainty_threshold() -> None:
 
     assert cxrgaze.ellipses.draw(ellipses, 'Atelectasis', reading(32, 16), size = 4).any()
     assert not cxrgaze.ellipses.draw(ellipses, 'Atelectasis', reading(32, 16), certainty = 4, size = 4).any()
+
+def test_ellipses_target_union() -> None:
+
+    ellipses = [ellipse(0, 0, 8, 16), ellipse(24, 0, 32, 16, 'Consolidation')]
+    target = cxrgaze.ellipses.union(ellipses, reading(32, 16), size = 4)
+
+    assert target.sum() == pytest.approx(1.)
+    assert (target > 0).tolist() == [[False] * 4, [True, False, False, True], [True, False, False, True], [False] * 4]
+
+def test_ellipses_target_absence() -> None:
+
+    assert not cxrgaze.ellipses.union([ellipse(0, 0, 8, 16, 'Fibrosis')], reading(32, 16), size = 4).any()

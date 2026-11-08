@@ -20,6 +20,11 @@ import cxrgaze.geometry
 # the training readings, or none.
 ARMS = ('paired', 'shuffled', 'matched', 'averaged', 'free')
 
+# Arm of the positive control: the target of each training image is the union of its own
+# reading's ellipses instead of a gaze heatmap, through the same loss and weight, which shows what
+# the alignment does with the true locations.
+CONTROL = 'ellipse'
+
 # A fixed length without early stopping, as in TorchXRayVision (Cohen et al., MIDL 2022)
 # and Bigolin Lanfredi et al. (Front Radiol 2023).
 EPOCHS = 50

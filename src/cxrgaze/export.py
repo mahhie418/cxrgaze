@@ -44,8 +44,11 @@ Means and contrasts with a two-way bootstrap over patients and seeds (10,000 rep
 
 Whether the gaze, which the alignment loss compares with one attention map per image, reaches the maps of each disease that the evaluation scores.
 
-- `maps.csv`: arm, seed, checkpoint, map (`mean`, the mean over the diseases of the rectified class activation maps, or `attention`, the softmax over the feature grid of the signed mean map that the loss compares with the gaze), disease, pairs, and the means of auc, plain, iou and hit over the pairs at certainty 3.
+The arms include the positive control `ellipse`, trained with the union of each reading's own ellipses in place of its gaze.
+
+- `maps.csv`: arm, seed, checkpoint, map (`disease`, each disease's own rectified class activation map; `mean`, their mean over the diseases; or `attention`, the softmax over the feature grid of the signed mean map that the loss compares with the gaze), disease, pairs, and the means of auc, plain, iou and hit over the pairs at certainty 3.
 - `reach.csv`: arm, seed, checkpoint, map (`attention` over the images with gaze, or `disease`, each disease's rectified map over its pairs at certainty 3), disease, pairs, and correlation (the mean Pearson correlation with the reading's own gaze on the 7 by 7 grid).
+- `control.csv`: contrast (`ellipse - free` or `ellipse - paired`, on the disease maps), metric (auc or plain), checkpoint, disease (empty for the mean over diseases), and the estimate, lower, upper, error, patients and seeds of the two-way bootstrap, as in estimates.csv.
 """
 
 def collect(
