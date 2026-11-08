@@ -24,6 +24,12 @@ ARGUMENTS = [
     ['--arm', 'ellipse']
 ]
 
+REJECTIONS = [
+    ['--arm', 'free'],
+    ['--arm', 'shuffled', '--weight', '0.3'],
+    ['--arm', 'ellipse', '--weight', '0.3']
+]
+
 def record(
     directory: pathlib.Path,
     target: str
@@ -308,6 +314,20 @@ class TestTerminalCommandTrain:
 
         assert output.out == ''
         assert 'Give --weight for the paired, shuffled, matched, averaged and ellipse arms, and not for the free arm' in output.err
+
+    @pytest.mark.parametrize('arguments', REJECTIONS)
+    def test_positive(
+        self,
+        arguments: list[str],
+        capsys: pytest.CaptureFixture[str]
+    ) -> None:
+
+        assert cxrgaze.terminal.main(['train', '--seed', '0', '--positive', *arguments]) == 2
+
+        output = capsys.readouterr()
+
+        assert output.out == ''
+        assert 'Give --positive only for the paired and matched arms' in output.err
 
     def test_absence(
         self,
@@ -651,6 +671,32 @@ class TestTerminalCommandDiagnose:
 
         assert output.out == ''
         assert output.err == 'ERROR: Checkpoints of the ellipse arm are missing: 20; run cxrgaze train --arm ellipse first\n'
+
+    def test_positive(
+        self,
+        tmp_path: pathlib.Path,
+        monkeypatch: pytest.MonkeyPatch,
+        capsys: pytest.CaptureFixture[str]
+    ) -> None:
+
+        for arm, seed, checkpoint in itertools.product((*cxrgaze.training.ARMS, cxrgaze.training.CONTROL), range(1, 11), ('model', 'last')):
+
+            folder = pathlib.Path(os.path.join(tmp_path, 'classifier', arm, '0' if arm == 'free' else '0.3', str(seed)))
+            folder.mkdir(parents = True, exist_ok = True)
+            pathlib.Path(os.path.join(folder, f'{checkpoint}.pt')).touch()
+
+        monkeypatch.chdir(tmp_path)
+        monkeypatch.setenv('CXRGAZE_DATASET_DIRECTORY', str(tmp_path))
+        monkeypatch.setenv('CXRGAZE_COHORT_DIRECTORY', str(tmp_path))
+        monkeypatch.setenv('CXRGAZE_CACHE_DIRECTORY', str(tmp_path))
+        monkeypatch.setenv('CXRGAZE_OUTPUT_DIRECTORY', str(tmp_path))
+
+        assert cxrgaze.terminal.main(['diagnose']) == 1
+
+        output = capsys.readouterr()
+
+        assert output.out == ''
+        assert output.err == 'ERROR: Checkpoints of the positive arms are missing: 40; run cxrgaze train --positive for the paired and matched arms first\n'
 
 class TestTerminalCommandExport:
 

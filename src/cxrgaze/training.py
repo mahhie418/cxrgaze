@@ -25,6 +25,11 @@ ARMS = ('paired', 'shuffled', 'matched', 'averaged', 'free')
 # the alignment does with the true locations.
 CONTROL = 'ellipse'
 
+# Arms also trained with the gaze target only on the readings that the positive control gives
+# a target, those with an ellipse of a primary disease, which separates the true locations of
+# the control from its restriction to those readings.
+POSITIVE = ('paired', 'matched')
+
 # A fixed length without early stopping, as in TorchXRayVision (Cohen et al., MIDL 2022)
 # and Bigolin Lanfredi et al. (Front Radiol 2023).
 EPOCHS = 50

@@ -103,9 +103,18 @@ _EFFECT = 'mde.json'
 # Folder of the diagnostics under the output directory.
 _DIAGNOSIS = 'diagnosis'
 
-# Arms that the diagnostics compare the positive control with: the gaze-free arm, which it should
-# beat if the alignment can carry locations into the maps, and the paired arm.
-_BASELINES = ('free', 'paired')
+# Contrasts of the diagnostics, each an arm minus another: the positive control against the gaze-free
+# arm, which it should beat if the alignment can carry locations into the maps, and against the paired
+# arm with the gaze on every reading or only on the readings with ellipses; then that positive paired
+# arm against the gaze-free, the positive matched and the paired arms.
+_COMPARISONS = (
+    ('ellipse', 'free'),
+    ('ellipse', 'paired'),
+    ('ellipse', 'positive paired'),
+    ('positive paired', 'free'),
+    ('positive paired', 'positive matched'),
+    ('positive paired', 'paired')
+)
 
 # Hypotheses on each test set in their fixed order, each a map source minus another: the paired
 # arm against the matched, the shuffled and the averaged arms. The first gives the minimum
@@ -184,6 +193,7 @@ def _build() -> argparse.ArgumentParser:
     training.add_argument('--arm', choices = (*cxrgaze.training.ARMS, cxrgaze.training.CONTROL), required = True, help = 'gaze target of the training images, or ellipse for the positive control')
     training.add_argument('--seed', type = int, required = True, help = 'seed of the initialisation, the order, the augmentation and the donors')
     training.add_argument('--weight', type = float, help = 'weight of the gaze alignment loss, for every arm but free')
+    training.add_argument('--positive', action = 'store_true', help = 'keep the gaze target only on the readings with an ellipse of a primary disease, for the paired and matched arms')
     training.set_defaults(handler = _train)
     checking = commands.add_parser('check', help = 'check the padding, the augmentation and a provisional model')
     checking.set_defaults(handler = _check)
@@ -503,13 +513,13 @@ def _compare(
 
     for checkpoint, metric in itertools.product(_CHECKPOINTS, ('auc', 'plain')):
 
-        tables = {arm: numpy.array([[score[metric] for score in scores[arm, seed, checkpoint]] for seed in _SEEDS]) for arm in (cxrgaze.training.CONTROL, *_BASELINES)}
+        tables = {arm: numpy.array([[score[metric] for score in scores[arm, seed, checkpoint]] for seed in _SEEDS]) for arm in dict.fromkeys(arm for comparison in _COMPARISONS for arm in comparison)}
         averages = {arm: cxrgaze.bootstrap.average(cxrgaze.bootstrap.mean(table, diseases, ones), cxrgaze.bootstrap.mean(table, diseases, weights), draws.seeds) for arm, table in tables.items()}
 
-        for baseline in _BASELINES:
+        for first, second in _COMPARISONS:
 
-            replicates = cxrgaze.bootstrap.difference(averages[cxrgaze.training.CONTROL], averages[baseline])
-            rows.extend({'contrast': f'{cxrgaze.training.CONTROL} - {baseline}', 'metric': metric, 'checkpoint': checkpoint, 'disease': disease, **dataclasses.asdict(cxrgaze.bootstrap.summarise(replicates, columns))} for disease, columns in scopes if not numpy.isnan(replicates.estimate[0, columns]).all())
+            replicates = cxrgaze.bootstrap.difference(averages[first], averages[second])
+            rows.extend({'contrast': f'{first} - {second}', 'metric': metric, 'checkpoint': checkpoint, 'disease': disease, **dataclasses.asdict(cxrgaze.bootstrap.summarise(replicates, columns))} for disease, columns in scopes if not numpy.isnan(replicates.estimate[0, columns]).all())
 
     _write(pathlib.Path(os.path.join(directory, 'control.csv')), rows)
 
@@ -523,7 +533,11 @@ def _controls(
 
     if (absences := sum(not path.is_file() for *_, path in runs)): raise cxrgaze.evaluation.EvaluationError(f'Checkpoints of the {cxrgaze.training.CONTROL} arm are missing: {absences}; run cxrgaze train --arm {cxrgaze.training.CONTROL} first')
 
-    return runs
+    variants = [(f'positive {arm}', seed, checkpoint, pathlib.Path(os.path.join(output, _folder(arm, _WEIGHT, seed, positive = True), f'{checkpoint}.pt'))) for arm in cxrgaze.training.POSITIVE for seed in _SEEDS for checkpoint in _CHECKPOINTS]
+
+    if (absences := sum(not path.is_file() for *_, path in variants)): raise cxrgaze.evaluation.EvaluationError(f'Checkpoints of the positive arms are missing: {absences}; run cxrgaze train --positive for the {' and '.join(cxrgaze.training.POSITIVE)} arms first')
+
+    return [*runs, *variants]
 
 def _convert(
     _: argparse.Namespace
@@ -889,10 +903,12 @@ def _export(
 def _folder(
     arm: str,
     weight: float,
-    seed: int
+    seed: int,
+    *,
+    positive: bool = False
 ) -> pathlib.Path:
 
-    return pathlib.Path(os.path.join('classifier', arm, f'{weight:g}', str(seed)))
+    return pathlib.Path(os.path.join('classifier', *(['positive'] if positive else []), arm, f'{weight:g}', str(seed)))
 
 def _gather(
     settings: cxrgaze.configuration.Settings,
@@ -1377,6 +1393,12 @@ def _train(
 
         return 2
 
+    if namespace.positive and namespace.arm not in cxrgaze.training.POSITIVE:
+
+        print('ERROR: Give --positive only for the paired and matched arms', file = sys.stderr)
+
+        return 2
+
     weight = namespace.weight or 0.
     control = namespace.arm == cxrgaze.training.CONTROL
 
@@ -1389,7 +1411,7 @@ def _train(
         members = [reading for reading in groups['train'] if reading.gaze]
         donors = _assign(namespace.arm, members, namespace.seed)
         fixations = {} if control else {reading.reading: cxrgaze.fixations.read(settings.cxrgaze_dataset_directory, reading) for reading in _track(members, 'Reading fixations')}
-        ellipses = {reading.reading: cxrgaze.ellipses.read(settings.cxrgaze_dataset_directory, reading) for reading in _track(members, 'Reading ellipses')} if control else {}
+        ellipses = {reading.reading: cxrgaze.ellipses.read(settings.cxrgaze_dataset_directory, reading) for reading in _track(members, 'Reading ellipses')} if control or namespace.positive else {}
         cache = pathlib.Path(os.path.join(settings.cxrgaze_cache_directory, cxrgaze.reflacx.FOLDER))
         images = {reading.reading: cxrgaze.reflacx.fetch(cache, reading) for reading in _track([*groups['train'], *groups['validation']], 'Reading images')}
 
@@ -1399,7 +1421,11 @@ def _train(
 
         return 1
 
-    heatmaps = {reading.reading: cxrgaze.ellipses.union(ellipses[reading.reading], reading) for reading in members} if control else _draw(namespace.arm, members, fixations, donors)
+    unions = {reading.reading: cxrgaze.ellipses.union(ellipses[reading.reading], reading) for reading in members if reading.reading in ellipses}
+    heatmaps = unions if control else _draw(namespace.arm, members, fixations, donors)
+
+    if namespace.positive: heatmaps = {recipient: heatmap for recipient, heatmap in heatmaps.items() if unions[recipient].any()}
+
     blank = numpy.zeros((cxrgaze.geometry.SIZE, cxrgaze.geometry.SIZE))
 
     samples = {
@@ -1420,7 +1446,7 @@ def _train(
     device = torch.device('cuda' if torch.cuda.is_available() else 'cpu')
     classifier = cxrgaze.classifier.Classifier().to(device)
 
-    folder = _folder(namespace.arm, weight, namespace.seed)
+    folder = _folder(namespace.arm, weight, namespace.seed, positive = namespace.positive)
     directory = pathlib.Path(os.path.join(settings.cxrgaze_output_directory, folder))
     directory.mkdir(parents = True, exist_ok = True)
 
@@ -1437,7 +1463,7 @@ def _train(
     history = [{'classification': epoch.classification, 'alignment': epoch.alignment, 'aurocs': dict(zip(cxrgaze.labels.DISEASES, epoch.aurocs, strict = True)), 'best': epoch.best} for epoch in epochs]
     best = max(index for index, epoch in enumerate(epochs) if epoch.best)
 
-    pathlib.Path(os.path.join(directory, 'history.json')).write_text(json.dumps({'arm': namespace.arm, 'weight': weight, 'seed': namespace.seed, 'epochs': history}, indent = 2), encoding = 'utf-8')
+    pathlib.Path(os.path.join(directory, 'history.json')).write_text(json.dumps({'arm': namespace.arm, 'positive': namespace.positive, 'weight': weight, 'seed': namespace.seed, 'epochs': history}, indent = 2), encoding = 'utf-8')
 
     print(f'{folder.as_posix()}: arm {namespace.arm}, weight {weight:g}, seed {namespace.seed}, device {device.type}')
     print(f'readings: train {len(groups['train'])}, validation {len(groups['validation'])}, with {'ellipse targets' if control else 'gaze heatmaps'} {sum(bool(heatmap.any()) for heatmap in heatmaps.values())}')
