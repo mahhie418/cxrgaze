@@ -50,10 +50,10 @@ def test_donors_match_stratification() -> None:
 def test_donors_match_fallback() -> None:
 
     readings = [reading('xxx1', '1', 'Atelectasis', 'Pleural abnormality'), reading('xxx2', '1', 'Atelectasis'), reading('xxx3', '2', 'Atelectasis'), reading('xxx4', '3')]
-    donors = [cxrgaze.donors.match(readings, generator = numpy.random.default_rng(seed)) for seed in range(20)]
+    assignments = [cxrgaze.donors.match(readings, generator = numpy.random.default_rng(seed)) for seed in range(20)]
 
-    assert all(item['xxx1'] == 'xxx3' and item['xxx2'] == 'xxx3' and item['xxx3'] == 'xxx2' for item in donors)
-    assert {item['xxx4'] for item in donors} == {'xxx2', 'xxx3'}
+    assert all(assignment['xxx1'] == 'xxx3' and assignment['xxx2'] == 'xxx3' and assignment['xxx3'] == 'xxx2' for assignment in assignments)
+    assert {assignment['xxx4'] for assignment in assignments} == {'xxx2', 'xxx3'}
 
 def test_donors_match_rejection() -> None:
 

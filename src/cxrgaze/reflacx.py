@@ -13,6 +13,8 @@ import numpy.typing
 import cxrgaze.geometry
 import cxrgaze.labels
 
+# Phases of REFLACX: in phases 1 and 2 all five radiologists read every image, and in phase 3,
+# the main one, each image has one reading (Bigolin Lanfredi et al. 2022).
 PHASES = (1, 2, 3)
 MAIN = 3
 

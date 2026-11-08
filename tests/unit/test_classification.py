@@ -19,7 +19,7 @@ def test_classification_operating_points() -> None:
 
 def test_classification_rates_threshold() -> None:
 
-    assert cxrgaze.classification.rates(LABELS, SCORES, (0.8, 0.6)) == ((0.5, 1.0), (1.0, 1.0))
+    assert cxrgaze.classification.rates(LABELS, SCORES, (0.8, 0.6)) == ((0.5, 1.), (1., 1.))
 
 def test_classification_rates_undefined() -> None:
 
@@ -39,4 +39,4 @@ def test_classification_calibration_curve() -> None:
     (predicted, observed), = cxrgaze.classification.calibration((scores > 0.5)[:, numpy.newaxis], scores[:, numpy.newaxis])
 
     assert numpy.allclose(predicted, (numpy.arange(10) + 0.5) / 10)
-    assert observed.tolist() == [0.0] * 5 + [1.0] * 5
+    assert observed.tolist() == [0.] * 5 + [1.] * 5

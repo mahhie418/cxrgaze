@@ -120,7 +120,7 @@ def draw(
 
         if label not in ellipse.labels or ellipse.certainty < certainty: continue
 
-        (xmin, ymin), (xmax, ymax) = cxrgaze.geometry.transform(numpy.array([[ellipse.xmin, ellipse.ymin], [ellipse.xmax, ellipse.ymax]]), placement)
+        xmin, ymin, xmax, ymax = (float(value) for value in cxrgaze.geometry.transform(numpy.array([[ellipse.xmin, ellipse.ymin], [ellipse.xmax, ellipse.ymax]]), placement).ravel())
         mask |= ((columns - (xmin + xmax) / 2) / ((xmax - xmin) / 2)) ** 2 + ((rows - (ymin + ymax) / 2) / ((ymax - ymin) / 2)) ** 2 <= 1
 
     return mask & cxrgaze.geometry.region(reading.width, reading.height, size = size)

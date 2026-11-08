@@ -300,7 +300,7 @@ def describe(
 
             images.append(Image(image = image, split = split, width = conversion.width, height = conversion.height, labels = {disease: votes[disease] >= quorum for disease in SOURCES}))
 
-    if absences: raise VinDrCXRError(f'{RECORD} lacks images, so run the convert command first: {absences}')
+    if absences: raise VinDrCXRError(f'{RECORD} lacks images: {absences}; run cxrgaze convert first')
 
     return images
 

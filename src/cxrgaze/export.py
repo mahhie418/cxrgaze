@@ -58,6 +58,7 @@ def collect(
     """
 
     folder = pathlib.Path(os.path.join(output, FOLDER))
+
     copies = []
 
     for source in sorted(path for name in SOURCES for path in pathlib.Path(os.path.join(output, name)).glob('*/*') if path.is_file()):
@@ -68,6 +69,7 @@ def collect(
         copies.append(copy)
 
     folder.mkdir(parents = True, exist_ok = True)
+
     pathlib.Path(os.path.join(folder, 'README.md')).write_text(README, encoding = 'utf-8')
 
     return copies

@@ -30,8 +30,8 @@ def fixation(
     y: float,
     resolution: float,
     *,
-    duration: float = 1.0,
-    display: tuple[float, float, float, float] = (0.0, 0.0, 32.0, 32.0)
+    duration: float = 1.,
+    display: tuple[float, float, float, float] = (0., 0., 32., 32.)
 ) -> cxrgaze.fixations.Fixation:
 
     return cxrgaze.fixations.Fixation(x = x, y = y, duration = duration, resolution = (resolution, resolution), display = display)
@@ -67,7 +67,7 @@ def test_fixations_file_reading(
 
     readings = cxrgaze.reflacx.read(dataset)
     fixations = cxrgaze.fixations.read(dataset, readings[2])
-    expected = cxrgaze.fixations.Fixation(x = 10.0, y = 20.0, duration = 0.75, resolution = (2.0, 2.0), display = (0.0, 10.0, 20.0, 30.0))
+    expected = cxrgaze.fixations.Fixation(x = 10., y = 20., duration = 0.75, resolution = (2., 2.), display = (0., 10., 20., 30.))
 
     assert len(fixations) == 2
     assert fixations[1] == expected
@@ -118,7 +118,7 @@ def test_fixations_padding_exclusion() -> None:
 
     heatmap = cxrgaze.fixations.draw([fixation(16, 8, 64, display = (0, 0, 32, 16))], reading(32, 16), size = 4)
 
-    assert heatmap[[0, 3]].tolist() == [[0.0] * 4, [0.0] * 4]
+    assert heatmap[[0, 3]].tolist() == [[0.] * 4, [0.] * 4]
     assert (heatmap[1:3] > 0).all()
     assert math.isclose(heatmap.sum(), 1)
 
@@ -126,7 +126,7 @@ def test_fixations_display_clipping() -> None:
 
     heatmap = cxrgaze.fixations.draw([fixation(24, 16, 8, display = (0, 0, 16, 32))], reading(32, 32), size = 4)
 
-    assert heatmap[:, 2:].tolist() == [[0.0] * 2] * 4
+    assert heatmap[:, 2:].tolist() == [[0.] * 2] * 4
     assert (heatmap[:, :2] > 0).all()
     assert math.isclose(heatmap.sum(), 1)
 
@@ -141,4 +141,4 @@ def test_fixations_heatmap_empty() -> None:
 
     heatmaps = [cxrgaze.fixations.draw([], reading(32, 32), size = 4), cxrgaze.fixations.draw([fixation(16, 16, 8, duration = 0)], reading(32, 32), size = 4)]
 
-    assert [heatmap.tolist() for heatmap in heatmaps] == [[[0.0] * 4] * 4] * 2
+    assert [heatmap.tolist() for heatmap in heatmaps] == [[[0.] * 4] * 4] * 2

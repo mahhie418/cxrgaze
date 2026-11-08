@@ -53,7 +53,7 @@ def fixation(
     y: float
 ) -> cxrgaze.fixations.Fixation:
 
-    return cxrgaze.fixations.Fixation(x = x, y = y, duration = 1.0, resolution = (0.001, 0.001), display = (0.0, 0.0, 4.0, 4.0))
+    return cxrgaze.fixations.Fixation(x = x, y = y, duration = 1., resolution = (0.001, 0.001), display = (0., 0., 4., 4.))
 
 def point(
     row: int,

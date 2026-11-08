@@ -8,7 +8,7 @@ import cxrgaze.bootstrap
 import cxrgaze.classification
 import cxrgaze.labels
 
-SCORES = numpy.array([[0.2, 0.4, 0.9], [0.6, 0.0, 0.3]])
+SCORES = numpy.array([[0.2, 0.4, 0.9], [0.6, 0., 0.3]])
 
 INDICES = numpy.array([0, 0, 5], dtype = numpy.intp)
 
@@ -95,6 +95,7 @@ def test_bootstrap_contrast_summary() -> None:
         patients = numpy.array([[0.1, 0.3], [0.3, 0.5]]),
         seeds = numpy.array([[0.2, 0.2], [0.2, 0.2]])
     )
+
     second = cxrgaze.bootstrap.Replicates(
         estimate = numpy.array([[0.2, 0.2]]),
         both = numpy.zeros((5, 2)),
@@ -104,7 +105,7 @@ def test_bootstrap_contrast_summary() -> None:
 
     summary = cxrgaze.bootstrap.summarise(cxrgaze.bootstrap.difference(first, second), [0, 1])
 
-    assert dataclasses.astuple(summary) == pytest.approx((0.4, 0.11, 0.49, numpy.std([0.1, 0.2, 0.3, 0.4, 0.5], ddof = 1), numpy.std([0.2, 0.4], ddof = 1), 0.0))
+    assert dataclasses.astuple(summary) == pytest.approx((0.4, 0.11, 0.49, numpy.std([0.1, 0.2, 0.3, 0.4, 0.5], ddof = 1), numpy.std([0.2, 0.4], ddof = 1), 0.))
 
 def test_bootstrap_summary_absence() -> None:
 
@@ -117,7 +118,7 @@ def test_bootstrap_summary_absence() -> None:
 
     summary = cxrgaze.bootstrap.summarise(replicates, [0])
 
-    assert dataclasses.astuple(summary) == pytest.approx((0.2, 0.105, 0.295, numpy.std([0.1, 0.3], ddof = 1), numpy.std([0.1, 0.3], ddof = 1), 0.0))
+    assert dataclasses.astuple(summary) == pytest.approx((0.2, 0.105, 0.295, numpy.std([0.1, 0.3], ddof = 1), numpy.std([0.1, 0.3], ddof = 1), 0.))
 
 def test_bootstrap_summary_emptiness() -> None:
 
@@ -136,9 +137,9 @@ def test_bootstrap_detection_scales() -> None:
 
     multiplier = statistics.NormalDist().inv_cdf(0.975) + statistics.NormalDist().inv_cdf(0.8)
 
-    detection = cxrgaze.bootstrap.detect(replicates, [0, 1], [1.0, 0.5])
+    detection = cxrgaze.bootstrap.detect(replicates, [0, 1], [1., 0.5])
 
-    assert dataclasses.astuple(detection) == pytest.approx((multiplier * 0.025, 0.025, 0.025, 0.0))
+    assert dataclasses.astuple(detection) == pytest.approx((multiplier * 0.025, 0.025, 0.025, 0.))
 
 @pytest.mark.parametrize(('lower', 'upper', 'verdict'), VERDICTS)
 def test_bootstrap_verdict_positions(
@@ -147,6 +148,6 @@ def test_bootstrap_verdict_positions(
     verdict: str
 ) -> None:
 
-    summary = cxrgaze.bootstrap.Summary(estimate = (lower + upper) / 2, lower = lower, upper = upper, error = 0.0, patients = 0.0, seeds = 0.0)
+    summary = cxrgaze.bootstrap.Summary(estimate = (lower + upper) / 2, lower = lower, upper = upper, error = 0., patients = 0., seeds = 0.)
 
     assert cxrgaze.bootstrap.judge(summary, 0.01) == verdict

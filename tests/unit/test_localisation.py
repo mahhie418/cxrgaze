@@ -10,10 +10,10 @@ import cxrgaze.reflacx
 BOUNDS = [(1, 1, 7, 9), (4, 2, 12, 8), (8, 6, 15, 15), (2, 9, 8, 15), (5, 5, 11, 11)]
 
 RANKINGS = [
-    ([[2.0, 1.0], [1.0, 0.0]], [[1.0, 1.0], [1.0, 1.0]], 0.875),
-    ([[1.0, 1.0], [0.0, 0.0]], [[1.0, 1.0], [1.0, 1.0]], 0.75),
-    ([[2.0, 1.0], [1.0, 0.0]], [[0.0, 1.0], [0.0, 3.0]], 1.0),
-    ([[1.0, 2.0], [1.0, 0.0]], [[2.0, 1.0], [1.0, 0.0]], 0.375)
+    ([[2., 1.], [1., 0.]], [[1., 1.], [1., 1.]], 0.875),
+    ([[1., 1.], [0., 0.]], [[1., 1.], [1., 1.]], 0.75),
+    ([[2., 1.], [1., 0.]], [[0., 1.], [0., 3.]], 1.),
+    ([[1., 2.], [1., 0.]], [[2., 1.], [1., 0.]], 0.375)
 ]
 
 LOCATIONS = ['centre', 'prior', 'random']
@@ -25,10 +25,10 @@ OVERLAPS = [
 ]
 
 PEAKS = [
-    ([[9.0, 2.0, 0.0, 9.0], [9.0, 0.0, 0.0, 9.0]], 1.0),
-    ([[9.0, 0.0, 2.0, 9.0], [9.0, 0.0, 0.0, 9.0]], 0.0),
-    ([[9.0, 2.0, 2.0, 9.0], [9.0, 0.0, 0.0, 9.0]], 0.5),
-    ([[0.0, 0.0, 0.0, 0.0], [0.0, 0.0, 0.0, 0.0]], 0.25)
+    ([[9., 2., 0., 9.], [9., 0., 0., 9.]], 1.),
+    ([[9., 0., 2., 9.], [9., 0., 0., 9.]], 0.),
+    ([[9., 2., 2., 9.], [9., 0., 0., 9.]], 0.5),
+    ([[0., 0., 0., 0.], [0., 0., 0., 0.]], 0.25)
 ]
 
 def reading(
@@ -90,7 +90,7 @@ def test_localisation_complement_bias() -> None:
 
 def test_localisation_plain_auc() -> None:
 
-    explanation = numpy.array([[9.0, 3.0, 1.0, 9.0], [9.0, 2.0, 2.0, 9.0], [9.0, 1.0, 0.0, 9.0], [9.0, 0.0, 1.0, 9.0]])
+    explanation = numpy.array([[9., 3., 1., 9.], [9., 2., 2., 9.], [9., 1., 0., 9.], [9., 0., 1., 9.]])
     mask = numpy.zeros((4, 4), dtype = numpy.bool)
     mask[0, 1] = mask[1, 1] = True
     region = numpy.zeros((4, 4), dtype = numpy.bool)
@@ -104,7 +104,7 @@ def test_localisation_overlap_threshold(
     expected: float
 ) -> None:
 
-    explanation = numpy.array([[-5.0, 1.0, 0.8, -5.0], [-5.0, 0.5, 0.0, -5.0], [-5.0, 0.0, 0.0, -5.0], [-5.0, 0.0, 0.0, -5.0]])
+    explanation = numpy.array([[-5., 1., 0.8, -5.], [-5., 0.5, 0., -5.], [-5., 0., 0., -5.], [-5., 0., 0., -5.]])
     mask = numpy.zeros((4, 4), dtype = numpy.bool)
     mask[0, 1] = mask[1, 2] = True
     region = numpy.zeros((4, 4), dtype = numpy.bool)
@@ -119,7 +119,7 @@ def test_localisation_overlap_constant() -> None:
     region = numpy.zeros((4, 4), dtype = numpy.bool)
     region[:, 1:3] = True
 
-    assert cxrgaze.localisation.iou(numpy.zeros((4, 4)), mask, region, 0.5) == 0.0
+    assert cxrgaze.localisation.iou(numpy.zeros((4, 4)), mask, region, 0.5) == 0.
 
 @pytest.mark.parametrize(('explanation', 'expected'), PEAKS)
 def test_localisation_hit_share(

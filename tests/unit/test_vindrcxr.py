@@ -40,22 +40,22 @@ def test_vindrcxr_split_missing(
 
 def test_vindrcxr_image_rendering() -> None:
 
-    image = cxrgaze.vindrcxr.render(numpy.array([[0.0, 1.0], [2.0, 3.0]]), 'MONOCHROME2')
+    image = cxrgaze.vindrcxr.render(numpy.array([[0., 1.], [2., 3.]]), 'MONOCHROME2')
 
     assert image.dtype == numpy.uint8
     assert image.tolist() == [[0, 85], [170, 255]]
 
 def test_vindrcxr_photometric_inversion() -> None:
 
-    assert cxrgaze.vindrcxr.render(numpy.array([[0.0, 1.0], [2.0, 3.0]]), 'MONOCHROME1').tolist() == [[255, 170], [85, 0]]
+    assert cxrgaze.vindrcxr.render(numpy.array([[0., 1.], [2., 3.]]), 'MONOCHROME1').tolist() == [[255, 170], [85, 0]]
 
 def test_vindrcxr_value_truncation() -> None:
 
-    assert cxrgaze.vindrcxr.render(numpy.array([[0.0, 2.0, 1000.0]]), 'MONOCHROME2').tolist() == [[0, 0, 255]]
+    assert cxrgaze.vindrcxr.render(numpy.array([[0., 2., 1000.]]), 'MONOCHROME2').tolist() == [[0, 0, 255]]
 
 def test_vindrcxr_image_constant() -> None:
 
-    with pytest.raises(ValueError, match = 'single value'): cxrgaze.vindrcxr.render(numpy.full((2, 2), 7.0), 'MONOCHROME2')
+    with pytest.raises(ValueError, match = 'single value'): cxrgaze.vindrcxr.render(numpy.full((2, 2), 7.), 'MONOCHROME2')
 
 def test_vindrcxr_file_conversion(
     dataset: pathlib.Path,
@@ -114,7 +114,7 @@ def test_vindrcxr_conversion_missing(
 
     conversions = {image: conversion for image, conversion in CONVERSIONS.items() if image != 'xxx2'}
 
-    with pytest.raises(cxrgaze.vindrcxr.VinDrCXRError, match = r'conversions\.csv lacks images, so run the convert command first: 1'): cxrgaze.vindrcxr.describe(dataset, conversions)
+    with pytest.raises(cxrgaze.vindrcxr.VinDrCXRError, match = r'conversions\.csv lacks images: 1; run cxrgaze convert first'): cxrgaze.vindrcxr.describe(dataset, conversions)
 
 def test_vindrcxr_image_loading(
     tmp_path: pathlib.Path

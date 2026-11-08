@@ -15,20 +15,20 @@ def test_geometry_placement_landscape() -> None:
 
     placement = cxrgaze.geometry.place(32, 16, size = 4)
 
-    assert placement == cxrgaze.geometry.Placement(scale = 0.125, left = 0.0, top = 1.0)
+    assert placement == cxrgaze.geometry.Placement(scale = 0.125, left = 0., top = 1.)
 
 def test_geometry_placement_portrait() -> None:
 
     placement = cxrgaze.geometry.place(17, 32, size = 4)
 
-    assert placement == cxrgaze.geometry.Placement(scale = 0.125, left = 0.875, top = 0.0)
+    assert placement == cxrgaze.geometry.Placement(scale = 0.125, left = 0.875, top = 0.)
 
 def test_geometry_point_transform() -> None:
 
     placement = cxrgaze.geometry.place(32, 16, size = 4)
-    points = cxrgaze.geometry.transform(numpy.array([[0.0, 0.0], [32.0, 16.0], [8.0, 4.0]]), placement)
+    points = cxrgaze.geometry.transform(numpy.array([[0., 0.], [32., 16.], [8., 4.]]), placement)
 
-    assert numpy.allclose(points, [[0.0, 1.0], [4.0, 3.0], [1.0, 1.5]])
+    assert numpy.allclose(points, [[0., 1.], [4., 3.], [1., 1.5]])
 
 def test_geometry_image_padding() -> None:
 
@@ -44,9 +44,9 @@ def test_geometry_block_alignment() -> None:
     image[0:8, 8:16] = 255
 
     resized = cxrgaze.geometry.resize(image, size = 4)
-    corner = cxrgaze.geometry.transform(numpy.array([8.0, 0.0]), cxrgaze.geometry.place(32, 16, size = 4))
+    corner = cxrgaze.geometry.transform(numpy.array([8., 0.]), cxrgaze.geometry.place(32, 16, size = 4))
 
-    assert corner.tolist() == [1.0, 1.0]
+    assert corner.tolist() == [1., 1.]
     assert resized[1, 1] == 255
     assert int(resized.sum()) == 255
 

@@ -60,7 +60,7 @@ def test_ellipses_file_reading(
 
     readings = cxrgaze.reflacx.read(dataset)
     ellipses = cxrgaze.ellipses.read(dataset, readings[0])
-    expected = cxrgaze.ellipses.Ellipse(xmin = 2.0, ymin = 2.0, xmax = 12.0, ymax = 10.0, certainty = 4, labels = frozenset({'Lung nodule or mass'}))
+    expected = cxrgaze.ellipses.Ellipse(xmin = 2., ymin = 2., xmax = 12., ymax = 10., certainty = 4, labels = frozenset({'Lung nodule or mass'}))
 
     assert ellipses[0] == expected
     assert [ellipse.labels for ellipse in ellipses[1:]] == [{'Pleural abnormality'}, {'Lung nodule or mass'}, set()]

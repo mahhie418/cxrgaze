@@ -119,7 +119,7 @@ class TestTerminalCommandCohort:
         assert pathlib.Path(os.path.join(directory, 'reflacx.csv')).is_file()
         assert pathlib.Path(os.path.join(directory, 'vindr-cxr.csv')).is_file()
 
-    def test_missing(
+    def test_absence(
         self,
         tmp_path: pathlib.Path,
         monkeypatch: pytest.MonkeyPatch,
@@ -289,7 +289,7 @@ class TestTerminalCommandResize:
         output = capsys.readouterr()
 
         assert output.out == ''
-        assert output.err == 'ERROR: conversions.csv lacks images, so run the convert command first: 3\n'
+        assert output.err == 'ERROR: conversions.csv lacks images: 3; run cxrgaze convert first\n'
 
 class TestTerminalCommandTrain:
 
@@ -307,7 +307,7 @@ class TestTerminalCommandTrain:
         assert output.out == ''
         assert 'Give --weight for the paired, shuffled, matched and averaged arms, and not for the free arm' in output.err
 
-    def test_missing(
+    def test_absence(
         self,
         tmp_path: pathlib.Path,
         monkeypatch: pytest.MonkeyPatch,
@@ -354,7 +354,7 @@ class TestTerminalCommandCheck:
         assert output.out == ''
         assert output.err == 'ERROR: The provisional model is missing; run cxrgaze train --arm paired --seed 0 --weight 0.3 first\n'
 
-    def test_missing(
+    def test_absence(
         self,
         tmp_path: pathlib.Path,
         monkeypatch: pytest.MonkeyPatch,
