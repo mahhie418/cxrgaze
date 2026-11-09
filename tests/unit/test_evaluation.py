@@ -15,6 +15,14 @@ CERTAINTIES = [
 MAJORITIES = [[5, 4, 3, 0, 0], [3]]
 MINORITIES = [[5, 4, 0, 0], [2, 2, 2]]
 
+RESULTS = [
+    ({'auc': 0.7, 'plain': 0.9, 'hit': 1.}, (1., 0., 0., 0.)),
+    ({'auc': 0.5, 'plain': 0.9, 'hit': 1.}, (0., 1., 0., 0.)),
+    ({'auc': 0.4, 'plain': 0.6, 'hit': 0.}, (0., 0., 1., 0.)),
+    ({'auc': 0.6, 'plain': 0.5, 'hit': 0.}, (0., 0., 0., 1.)),
+    ({'auc': 0.5, 'plain': 0.5, 'hit': 0.25}, (0., 0.25, 0., 0.75))
+]
+
 def prior(
     value: float
 ) -> numpy.typing.NDArray[numpy.float64]:
@@ -139,3 +147,11 @@ def test_evaluation_mask_description() -> None:
 
     assert cxrgaze.evaluation.describe(mask, numpy.ones((4, 4), dtype = numpy.bool), prior) == pytest.approx((0.125, 0.25))
     assert cxrgaze.evaluation.describe(mask, numpy.ones((4, 4), dtype = numpy.bool), prior, members = 2) == pytest.approx((0.125, 0.))
+
+@pytest.mark.parametrize(('scores', 'shares'), RESULTS)
+def test_evaluation_failure_categories(
+    scores: dict[str, float],
+    shares: tuple[float, ...]
+) -> None:
+
+    assert cxrgaze.evaluation.categorise(scores) == pytest.approx(shares)

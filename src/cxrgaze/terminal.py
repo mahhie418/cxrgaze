@@ -135,6 +135,12 @@ _SECONDARY = 'Lung nodule or mass'
 # and the age band.
 _TERTILES = {'size': ('small', 'medium', 'large'), 'typicality': ('atypical', 'intermediate', 'typical')}
 
+# Pairs of each test set that the failure analysis singles out beside all of them, by the mean over
+# seeds at the model checkpoint: those with the lowest primary score of the paired arm, and those with
+# the largest paired - matched difference in each direction.
+_LOWEST = 100
+_EXTREMES = 20
+
 # Contrasts that the analyse command reports: the hypotheses, each gaze arm against the gaze-free
 # arm, the paired arm against the static gaze priors, and on the multi-reader phases the human
 # reference against the gaze prior of the disease.
@@ -262,6 +268,7 @@ def _analyse(
     detections = _detect(directory, averages, records, tallies) if tallies else {}
     hypotheses = _sequence(directory, averages, primary, effects[namespace.target]) if effects else []
     subgroups = _subgroups(directory, records, patients, draws, bands) if bands else []
+    failures = _failures(directory, records, bands) if bands else []
 
     print(f'{_ANALYSIS}/{namespace.target}: {len(patients)} patients, {len(_SEEDS)} seeds, {cxrgaze.bootstrap.REPLICATES} replicates (seed {_SEED}), intervals at {cxrgaze.bootstrap.COVERAGE:.0%}')
     print()
@@ -284,6 +291,12 @@ def _analyse(
     if subgroups: print()
 
     for name in dict.fromkeys(row['subgroup'] for row in subgroups): print(f'{' - '.join(_HYPOTHESES[0])} by {name}: {', '.join(f'{row['level']} {row['estimate']:+.3f} ({row['lower']:+.3f} to {row['upper']:+.3f}; {row['pairs']} pairs)' for row in subgroups if row['subgroup'] == name and row['estimand'] == ' - '.join(_HYPOTHESES[0]))}')
+
+    totals = [row for row in failures if not row['subgroup']]
+
+    if totals: print()
+
+    for selection in dict.fromkeys(row['selection'] for row in totals): print(f'failures, {selection} ({next(row['pairs'] for row in totals if row['selection'] == selection)} pairs): {'; '.join(f'{row['arm']} {', '.join(f'{category} {row[category]:.0%}' for category in cxrgaze.evaluation.CATEGORIES)}' for row in totals if row['selection'] == selection)}')
 
     return 0
 
@@ -957,6 +970,50 @@ def _export(
     print(f'{cxrgaze.export.FOLDER}: {', '.join(f'{name} {count}' for name, count in counts.items()) or 'no aggregates'}, and README.md')
 
     return 0
+
+def _failures(
+    directory: pathlib.Path,
+    records: list[dict[str, str]],
+    bands: dict[tuple[str, str, str], dict[str, str]]
+) -> list[dict[str, object]]:
+
+    first, second = _HYPOTHESES[0]
+    keys = list(bands)
+    positions = {key: index for index, key in enumerate(keys)}
+    shares = {arm: numpy.zeros((len(_SEEDS), len(keys), len(cxrgaze.evaluation.CATEGORIES))) for arm in (first, second, 'free')}
+    scores = {arm: numpy.zeros((len(_SEEDS), len(keys))) for arm in shares}
+
+    for row in records:
+
+        if row['source'] not in shares or row['checkpoint'] != 'model' or (key := (row['sample'], row['disease'], row['certainty'])) not in positions: continue
+
+        seed, position = _SEEDS.index(int(row['seed'])), positions[key]
+        shares[row['source']][seed, position, :] = cxrgaze.evaluation.categorise({name: float(row[name]) for name in ('auc', 'plain', 'hit')})
+        scores[row['source']][seed, position] = float(row['auc'])
+
+    means = {arm: values.mean(axis = 0) for arm, values in scores.items()}
+    differences = means[first] - means[second]
+
+    selections = {
+        'all': list(range(len(keys))),
+        'lowest': [int(index) for index in numpy.argsort(means[first], kind = 'stable')[:_LOWEST]],
+        'gain': [int(index) for index in numpy.argsort(-differences, kind = 'stable')[:_EXTREMES]],
+        'loss': [int(index) for index in numpy.argsort(differences, kind = 'stable')[:_EXTREMES]]
+    }
+
+    levels = [('', ''), *(('disease', label) for label in cxrgaze.labels.DISEASES), *((name, level) for name, names in _TERTILES.items() for level in names)]
+
+    rows = []
+
+    for (selection, indices), (name, level) in itertools.product(selections.items(), levels):
+
+        members = [index for index in indices if not name or (keys[index][1] if name == 'disease' else bands[keys[index]].get(name)) == level]
+
+        if members: rows.extend({'selection': selection, 'subgroup': name, 'level': level, 'arm': arm, 'pairs': len(members), **dict(zip(cxrgaze.evaluation.CATEGORIES, values[:, members, :].mean(axis = (0, 1)).tolist(), strict = True))} for arm, values in shares.items())
+
+    _write(pathlib.Path(os.path.join(directory, 'failures.csv')), rows)
+
+    return rows
 
 def _folder(
     arm: str,
