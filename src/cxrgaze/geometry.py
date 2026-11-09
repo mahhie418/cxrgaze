@@ -6,6 +6,8 @@ import cv2
 import numpy
 import numpy.typing
 
+# Side of the square grid, the input size of TorchXRayVision's densenet121-res224-chex
+# (Cohen et al. 2022).
 SIZE = 224
 
 @dataclasses.dataclass(frozen = True, kw_only = True, slots = True)
@@ -189,7 +191,7 @@ def region(
         The size by size mask of the image's pixels, with rows first.
     """
 
-    return _mark(numpy.array([[0.0, 0.0], [width, height]]), place(width, height, size = size), size)
+    return _mark(numpy.array([[0., 0.], [width, height]]), place(width, height, size = size), size)
 
 def _mark(
     corners: numpy.typing.NDArray[numpy.float64],
@@ -197,7 +199,7 @@ def _mark(
     size: int
 ) -> numpy.typing.NDArray[numpy.bool]:
 
-    (xmin, ymin), (xmax, ymax) = transform(corners, placement)
+    xmin, ymin, xmax, ymax = (float(value) for value in transform(corners, placement).ravel())
     centres = numpy.arange(size) + 0.5
     columns, rows = centres[numpy.newaxis, :], centres[:, numpy.newaxis]
 

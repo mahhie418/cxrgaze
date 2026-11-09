@@ -11,6 +11,16 @@ import cxrgaze.labels
 import cxrgaze.localisation
 import cxrgaze.reflacx
 
+# Chance under the pixel AUCs (cxrgaze.localisation.auc): a map that is constant over the image scores
+# it under both, and a map of location alone scores it on average under the primary metric.
+CHANCE = 0.5
+
+# Categories of the result of a map on a pair, by whether its maximum lies in the mask and whether it
+# scores above CHANCE under the primary metric or, with the maximum outside, under the plain AUC:
+# correct; in the mask but no better than the lesion prior, a typical location that the primary
+# metric discounts; covering the lesion with the maximum elsewhere; and missed.
+CATEGORIES = ('correct', 'typical', 'covered', 'missed')
+
 class EvaluationError(Exception):
 
     """Raised when an evaluation cannot run or be analysed: a checkpoint, the validation thresholds, the minimum detectable effect or the rows of an evaluation are missing, or a test set was evaluated before."""
@@ -171,6 +181,29 @@ def describe(
     if members is not None: prior = (prior * members - mask / mask.sum()) / (members - 1)
 
     return float(mask.sum() / region.sum()), float(prior[mask].mean())
+
+def categorise(
+    scores: collections.abc.Mapping[str, float]
+) -> tuple[float, float, float, float]:
+
+    """Shares the result of a map on a pair among CATEGORIES.
+
+    The hit is the chance that a maximum taken at random lies in the mask
+    (cxrgaze.localisation.hit), so a map with tied maxima in and out of the
+    mask splits between the first two categories and the last two.
+
+    Args:
+        scores: Scores of the map on the pair (cxrgaze.localisation.score),
+                with auc, plain and hit.
+
+    Returns:
+        The share of each category, in the order of CATEGORIES, summing to 1.
+    """
+
+    hit = scores['hit']
+    ahead, covering = scores['auc'] > CHANCE, scores['plain'] > CHANCE
+
+    return hit * ahead, hit * (not ahead), (1 - hit) * covering, (1 - hit) * (not covering)
 
 def merge[Key](
     pairs: collections.abc.Sequence[Pair],

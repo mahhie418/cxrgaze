@@ -96,6 +96,30 @@ def match(
 
     return {reading.reading: donors[reading.reading] for reading in members}
 
+def fallbacks(
+    readings: collections.abc.Iterable[cxrgaze.reflacx.Reading]
+) -> set[str]:
+
+    """Tells which readings match gives a donor by the nearest pattern instead of within their group.
+
+    They are the readings of the groups in which one patient holds more than
+    half of the readings, so that no permutation of the group gives every
+    reading another patient's; they are the same for every seed.
+
+    Args:
+        readings: Readings to match, as given to match.
+
+    Returns:
+        The identifiers of those readings.
+    """
+
+    members = list(readings)
+    sizes = collections.Counter(pattern(reading) for reading in members)
+    counts = collections.Counter((pattern(reading), reading.patient) for reading in members)
+    crowded = {group for (group, _), count in counts.items() if count * 2 > sizes[group]}
+
+    return {reading.reading for reading in members if pattern(reading) in crowded}
+
 def pattern(
     reading: cxrgaze.reflacx.Reading
 ) -> tuple[bool, ...]:

@@ -10,6 +10,8 @@ LABELS = (
 )
 DISEASES = ('Atelectasis', 'Consolidation', 'Enlarged cardiac silhouette', 'Lung nodule or mass', 'Pleural abnormality', 'Pneumothorax')
 
+# Highest certainty, Consistent with (over 90 %), and the lowest certainty of a positive label,
+# Possibly (about 50 %), the cut of the REFLACX authors (Bigolin Lanfredi et al. 2022).
 MAXIMUM = 5
 THRESHOLD = 3
 

@@ -147,7 +147,7 @@ def mean(
 
     present = ~numpy.isnan(scores)
     members = numpy.eye(len(cxrgaze.labels.DISEASES))[diseases]
-    products = (numpy.where(present, scores, 0.0).T[:, :, numpy.newaxis] * members[:, numpy.newaxis, :]).reshape(len(diseases), -1)
+    products = (numpy.where(present, scores, 0.).T[:, :, numpy.newaxis] * members[:, numpy.newaxis, :]).reshape(len(diseases), -1)
     counts = (present.T[:, :, numpy.newaxis] * members[:, numpy.newaxis, :]).reshape(len(diseases), -1)
     sums = (weights @ products).reshape(len(weights), len(scores), len(cxrgaze.labels.DISEASES))
     totals = (weights @ counts).reshape(len(weights), len(scores), len(cxrgaze.labels.DISEASES))
@@ -281,7 +281,7 @@ def summarise(
 
     if not both.size: return Summary(estimate = math.nan, lower = math.nan, upper = math.nan, error = math.nan, patients = math.nan, seeds = math.nan)
 
-    limits = numpy.percentile(both, (50 * (1 - COVERAGE), 50 * (1 + COVERAGE)))
+    limits = numpy.percentile(both, ((1 - COVERAGE) * 50, (1 + COVERAGE) * 50))
 
     return Summary(estimate = float(_macro(replicates.estimate, columns)[0]), lower = float(limits[0]), upper = float(limits[1]), error = float(numpy.std(both, ddof = 1)), patients = float(numpy.std(_macro(replicates.patients, columns), ddof = 1)), seeds = float(numpy.std(_macro(replicates.seeds, columns), ddof = 1)))
 

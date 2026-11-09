@@ -120,10 +120,39 @@ def draw(
 
         if label not in ellipse.labels or ellipse.certainty < certainty: continue
 
-        (xmin, ymin), (xmax, ymax) = cxrgaze.geometry.transform(numpy.array([[ellipse.xmin, ellipse.ymin], [ellipse.xmax, ellipse.ymax]]), placement)
+        xmin, ymin, xmax, ymax = (float(value) for value in cxrgaze.geometry.transform(numpy.array([[ellipse.xmin, ellipse.ymin], [ellipse.xmax, ellipse.ymax]]), placement).ravel())
         mask |= ((columns - (xmin + xmax) / 2) / ((xmax - xmin) / 2)) ** 2 + ((rows - (ymin + ymax) / 2) / ((ymax - ymin) / 2)) ** 2 <= 1
 
     return mask & cxrgaze.geometry.region(reading.width, reading.height, size = size)
+
+def union(
+    ellipses: collections.abc.Iterable[Ellipse],
+    reading: cxrgaze.reflacx.Reading,
+    *,
+    certainty: int = cxrgaze.labels.THRESHOLD,
+    size: int = cxrgaze.geometry.SIZE
+) -> numpy.typing.NDArray[numpy.float64]:
+
+    """Draws the union of a reading's masks of the primary diseases as a map that sums to 1.
+
+    It takes the place of the gaze heatmap as the target of the gaze
+    alignment loss in the positive control (cxrgaze.training.CONTROL).
+
+    Args:
+        ellipses: Ellipses of the reading.
+        reading: Reading, for the size of its image.
+        certainty: Smallest certainty of the ellipses that count.
+        size: Side of the grid in pixels.
+
+    Returns:
+        The size by size map, with rows first, spread evenly over the union;
+        all zeros when no ellipse of a primary disease counts.
+    """
+
+    items = list(ellipses)
+    mask = numpy.any([draw(items, label, reading, certainty = certainty, size = size) for label in cxrgaze.labels.DISEASES], axis = 0)
+
+    return mask / mask.sum() if mask.any() else numpy.zeros((size, size))
 
 def _parse(
     row: dict[str, str],

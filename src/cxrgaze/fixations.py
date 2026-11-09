@@ -16,7 +16,7 @@ import cxrgaze.reflacx
 FILE = 'fixations.csv'
 
 # Standard deviation of each fixation's Gaussian, in degrees of visual angle.
-DEVIATION = 1.0
+DEVIATION = 1.
 
 _COLUMNS = (
     'timestamp_start_fixation', 'timestamp_end_fixation', 'x_position', 'y_position',
@@ -126,8 +126,8 @@ def draw(
 
         xmin, ymin, xmax, ymax = fixation.display
         corners = numpy.array([[max(xmin, 0), max(ymin, 0)], [min(xmax, reading.width), min(ymax, reading.height)]])
-        (left, top), (right, bottom) = cxrgaze.geometry.transform(corners, placement)
-        x, y = cxrgaze.geometry.transform(numpy.array([fixation.x, fixation.y]), placement)
+        left, top, right, bottom = (float(value) for value in cxrgaze.geometry.transform(corners, placement).ravel())
+        x, y = (float(value) for value in cxrgaze.geometry.transform(numpy.array([fixation.x, fixation.y]), placement))
         horizontal, vertical = (resolution * DEVIATION * placement.scale for resolution in fixation.resolution)
         columns = _integrate(edges, x, horizontal, left, right)
         rows = _integrate(edges, y, vertical, top, bottom)

@@ -32,6 +32,6 @@ def test_training_augmentation_reach(
     expected = numpy.ones((3, 8, 8), dtype = numpy.bool)
     expected[:, 2:6, 2:6] = False
 
-    monkeypatch.setattr(cxrgaze.training, 'AUGMENTATION', torchvision.transforms.v2.RandomAffine(degrees = (0, 0), scale = (2.0, 2.0)))
+    monkeypatch.setattr(cxrgaze.training, 'AUGMENTATION', torchvision.transforms.v2.RandomAffine(degrees = (0, 0), scale = (2., 2.)))
 
     assert numpy.array_equal(cxrgaze.training.push(3, size = 8), expected)

@@ -15,6 +15,14 @@ CERTAINTIES = [
 MAJORITIES = [[5, 4, 3, 0, 0], [3]]
 MINORITIES = [[5, 4, 0, 0], [2, 2, 2]]
 
+RESULTS = [
+    ({'auc': 0.7, 'plain': 0.9, 'hit': 1.}, (1., 0., 0., 0.)),
+    ({'auc': 0.5, 'plain': 0.9, 'hit': 1.}, (0., 1., 0., 0.)),
+    ({'auc': 0.4, 'plain': 0.6, 'hit': 0.}, (0., 0., 1., 0.)),
+    ({'auc': 0.6, 'plain': 0.5, 'hit': 0.}, (0., 0., 0., 1.)),
+    ({'auc': 0.5, 'plain': 0.5, 'hit': 0.25}, (0., 0.25, 0., 0.75))
+]
+
 def prior(
     value: float
 ) -> numpy.typing.NDArray[numpy.float64]:
@@ -62,12 +70,12 @@ def test_evaluation_map_scores() -> None:
 
     pairs = [pair('Atelectasis', 3), pair('Pneumothorax', 4)]
     explanations = numpy.zeros((2, 4, 4))
-    explanations[:, 1, 1] = 1.0
+    explanations[:, 1, 1] = 1.
 
     scores = cxrgaze.evaluation.measure(pairs, explanations)
 
-    assert [list(item)[:2] for item in scores] == [['auc', 'pa'], ['auc', 'outside']]
-    assert [item['hit'] for item in scores] == [1.0, 1.0]
+    assert [list(score)[:2] for score in scores] == [['auc', 'pa'], ['auc', 'outside']]
+    assert [score['hit'] for score in scores] == [1., 1.]
 
 def test_evaluation_score_means() -> None:
 
@@ -83,8 +91,8 @@ def test_evaluation_score_means() -> None:
 def test_evaluation_threshold_choice() -> None:
 
     pairs = [pair('Atelectasis', 3), pair('Pneumothorax', 3)]
-    first = [{'iou 0.2': 0.1, 'iou 0.3': 0.5, 'iou 0.4': 0.5, 'iou 0.5': 0.0, 'iou 0.6': 0.0, 'iou 0.7': 0.0}, {'iou 0.2': 0.0, 'iou 0.3': 0.0, 'iou 0.4': 0.0, 'iou 0.5': 0.0, 'iou 0.6': 0.0, 'iou 0.7': 0.2}]
-    second = [{'iou 0.2': 0.1, 'iou 0.3': 0.1, 'iou 0.4': 0.3, 'iou 0.5': 0.0, 'iou 0.6': 0.0, 'iou 0.7': 0.0}, {'iou 0.2': 0.0, 'iou 0.3': 0.0, 'iou 0.4': 0.0, 'iou 0.5': 0.0, 'iou 0.6': 0.0, 'iou 0.7': 0.0}]
+    first = [{'iou 0.2': 0.1, 'iou 0.3': 0.5, 'iou 0.4': 0.5, 'iou 0.5': 0., 'iou 0.6': 0., 'iou 0.7': 0.}, {'iou 0.2': 0., 'iou 0.3': 0., 'iou 0.4': 0., 'iou 0.5': 0., 'iou 0.6': 0., 'iou 0.7': 0.2}]
+    second = [{'iou 0.2': 0.1, 'iou 0.3': 0.1, 'iou 0.4': 0.3, 'iou 0.5': 0., 'iou 0.6': 0., 'iou 0.7': 0.}, {'iou 0.2': 0., 'iou 0.3': 0., 'iou 0.4': 0., 'iou 0.5': 0., 'iou 0.6': 0., 'iou 0.7': 0.}]
 
     assert cxrgaze.evaluation.choose(pairs, [first, second], 3) == {'Atelectasis': 0.4, 'Pneumothorax': 0.7}
 
@@ -105,13 +113,13 @@ def test_evaluation_reader_minority(
 def test_evaluation_pair_merging() -> None:
 
     pairs = [pair('Atelectasis', 3), pair('Atelectasis', 3), pair('Atelectasis', 4), pair('Pneumothorax', 3)]
-    scores = {('paired', 1, 'model'): [{'auc': 0.2}, {'auc': 0.6}, {'auc': 0.9}, {'auc': 0.7}], ('centre', None, None): [{'auc': 0.5}, {'auc': 0.3}, {'auc': 0.1}, {'auc': 0.0}]}
+    scores = {('paired', 1, 'model'): [{'auc': 0.2}, {'auc': 0.6}, {'auc': 0.9}, {'auc': 0.7}], ('centre', None, None): [{'auc': 0.5}, {'auc': 0.3}, {'auc': 0.1}, {'auc': 0.}]}
 
     merged, means = cxrgaze.evaluation.merge(pairs, scores)
 
     assert [(item.disease, item.certainty) for item in merged] == [('Atelectasis', 3), ('Atelectasis', 4), ('Pneumothorax', 3)]
-    assert [item['auc'] for item in means['paired', 1, 'model']] == pytest.approx([0.4, 0.9, 0.7])
-    assert [item['auc'] for item in means['centre', None, None]] == pytest.approx([0.4, 0.1, 0.0])
+    assert [mean['auc'] for mean in means['paired', 1, 'model']] == pytest.approx([0.4, 0.9, 0.7])
+    assert [mean['auc'] for mean in means['centre', None, None]] == pytest.approx([0.4, 0.1, 0.])
 
 def test_evaluation_merging_gaps() -> None:
 
@@ -123,7 +131,7 @@ def test_evaluation_merging_gaps() -> None:
 
 def test_evaluation_map_collection() -> None:
 
-    means = cxrgaze.evaluation.collect([0, 0, 2], [{'auc': 0.2, 'pa': 1.0}, {'auc': 0.4, 'pa': 0.0}, {'auc': 0.9}], 3)
+    means = cxrgaze.evaluation.collect([0, 0, 2], [{'auc': 0.2, 'pa': 1.}, {'auc': 0.4, 'pa': 0.}, {'auc': 0.9}], 3)
 
     assert means[0] == pytest.approx({'auc': 0.3, 'pa': 0.5})
     assert means[2] == pytest.approx({'auc': 0.9})
@@ -138,4 +146,12 @@ def test_evaluation_mask_description() -> None:
     prior[1, 1:3] = 0.25
 
     assert cxrgaze.evaluation.describe(mask, numpy.ones((4, 4), dtype = numpy.bool), prior) == pytest.approx((0.125, 0.25))
-    assert cxrgaze.evaluation.describe(mask, numpy.ones((4, 4), dtype = numpy.bool), prior, members = 2) == pytest.approx((0.125, 0.0))
+    assert cxrgaze.evaluation.describe(mask, numpy.ones((4, 4), dtype = numpy.bool), prior, members = 2) == pytest.approx((0.125, 0.))
+
+@pytest.mark.parametrize(('scores', 'shares'), RESULTS)
+def test_evaluation_failure_categories(
+    scores: dict[str, float],
+    shares: tuple[float, ...]
+) -> None:
+
+    assert cxrgaze.evaluation.categorise(scores) == pytest.approx(shares)

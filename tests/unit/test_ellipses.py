@@ -60,7 +60,7 @@ def test_ellipses_file_reading(
 
     readings = cxrgaze.reflacx.read(dataset)
     ellipses = cxrgaze.ellipses.read(dataset, readings[0])
-    expected = cxrgaze.ellipses.Ellipse(xmin = 2.0, ymin = 2.0, xmax = 12.0, ymax = 10.0, certainty = 4, labels = frozenset({'Lung nodule or mass'}))
+    expected = cxrgaze.ellipses.Ellipse(xmin = 2., ymin = 2., xmax = 12., ymax = 10., certainty = 4, labels = frozenset({'Lung nodule or mass'}))
 
     assert ellipses[0] == expected
     assert [ellipse.labels for ellipse in ellipses[1:]] == [{'Pleural abnormality'}, {'Lung nodule or mass'}, set()]
@@ -125,3 +125,15 @@ def test_ellipses_certainty_threshold() -> None:
 
     assert cxrgaze.ellipses.draw(ellipses, 'Atelectasis', reading(32, 16), size = 4).any()
     assert not cxrgaze.ellipses.draw(ellipses, 'Atelectasis', reading(32, 16), certainty = 4, size = 4).any()
+
+def test_ellipses_target_union() -> None:
+
+    ellipses = [ellipse(0, 0, 8, 16), ellipse(24, 0, 32, 16, 'Consolidation')]
+    target = cxrgaze.ellipses.union(ellipses, reading(32, 16), size = 4)
+
+    assert target.sum() == pytest.approx(1.)
+    assert (target > 0).tolist() == [[False] * 4, [True, False, False, True], [True, False, False, True], [False] * 4]
+
+def test_ellipses_target_absence() -> None:
+
+    assert not cxrgaze.ellipses.union([ellipse(0, 0, 8, 16, 'Fibrosis')], reading(32, 16), size = 4).any()

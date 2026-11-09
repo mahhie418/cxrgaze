@@ -13,8 +13,11 @@ type Split = typing.Literal['train', 'validation', 'test']
 
 SPLITS = ('train', 'validation', 'test')
 
+# Share of the non-test patients held out for validation, close to the 13.8 % of the non-test
+# readings that the REFLACX authors held out (Bigolin Lanfredi et al. 2023).
 FRACTION = 0.15
 
+# Seed of the split, fixed so that every command sees the same partition.
 SEED = 0
 
 class SplitError(Exception):
@@ -69,6 +72,7 @@ def _stratify(
     counts = collections.Counter(label for labels in patients.values() for label in labels)
     quotas = {label: {fold: fraction * count for fold, fraction in fractions.items()} for label, count in counts.items()}
     pending = [str(patient) for patient in generator.permutation(sorted(patients))]
+
     folds = {}
 
     while pending:

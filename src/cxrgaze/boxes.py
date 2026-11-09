@@ -124,7 +124,7 @@ def draw(
 
         if label not in box.labels: continue
 
-        (xmin, ymin), (xmax, ymax) = cxrgaze.geometry.transform(numpy.array([[box.xmin, box.ymin], [box.xmax, box.ymax]]), placement)
+        xmin, ymin, xmax, ymax = (float(value) for value in cxrgaze.geometry.transform(numpy.array([[box.xmin, box.ymin], [box.xmax, box.ymax]]), placement).ravel())
         mask |= (xmin <= columns) & (columns < xmax) & (ymin <= rows) & (rows < ymax)
 
     return mask & cxrgaze.geometry.region(image.width, image.height, size = size)

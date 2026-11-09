@@ -16,6 +16,8 @@ PATIENTS = ('physionet.org', 'files', 'mimiciv', '3.1', 'hosp', 'patients.csv.gz
 
 SEXES = ('F', 'M')
 
+# Age bands of 20 years, as in chest X-ray subgroup studies (Seyyed-Kalantari et al. 2021), with
+# the bands under 40 merged, since MIMIC-CXR has no patients under 18.
 BANDS = ('<40', '40-59', '60-79', '80+')
 BOUNDARIES = (40, 60, 80)
 

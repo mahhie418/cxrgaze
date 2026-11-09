@@ -33,7 +33,7 @@ def test_boxes_file_reading(
     boxes = cxrgaze.boxes.read(dataset, 'test')
 
     assert list(boxes) == ['xxx3']
-    assert boxes['xxx3'][0] == cxrgaze.boxes.Box(xmin = 0.0, ymin = 0.0, xmax = 1.0, ymax = 1.0, labels = frozenset({'Lung nodule or mass'}), reader = '')
+    assert boxes['xxx3'][0] == cxrgaze.boxes.Box(xmin = 0., ymin = 0., xmax = 1., ymax = 1., labels = frozenset({'Lung nodule or mass'}), reader = '')
     assert [item.labels for item in boxes['xxx3'][1:]] == [{'Pleural abnormality'}, set()]
 
 def test_boxes_reader_identifiers(

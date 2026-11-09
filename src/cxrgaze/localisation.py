@@ -76,7 +76,7 @@ def iou(
     values = explanation[region]
     low, high = float(values.min()), float(values.max())
 
-    if high <= low: return 0.0
+    if high <= low: return 0.
 
     prediction = region & ((explanation - low) / (high - low) > threshold)
 

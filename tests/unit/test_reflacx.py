@@ -107,10 +107,11 @@ def test_reflacx_image_resizing(
 ) -> None:
 
     reading = cxrgaze.reflacx.read(dataset)[2]
+
     directory = pathlib.Path(os.path.join(tmp_path, 'yyy'))
     directory.mkdir()
-    cv2.imwrite(str(cxrgaze.reflacx.locate(dataset, reading)), numpy.arange(600, dtype = numpy.uint8).reshape(30, 20))
 
+    cv2.imwrite(str(cxrgaze.reflacx.locate(dataset, reading)), numpy.arange(600, dtype = numpy.uint8).reshape(30, 20))
     cxrgaze.reflacx.resize(dataset, directory, reading)
 
     assert sorted(path.name for path in directory.iterdir()) == ['xxx3.png']

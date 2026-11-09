@@ -1,4 +1,5 @@
 import csv
+import itertools
 import json
 import os
 import pathlib
@@ -19,7 +20,14 @@ import cxrgaze.vindrcxr
 ARGUMENTS = [
     ['--arm', 'free', '--weight', '1'],
     ['--arm', 'paired'],
-    ['--arm', 'averaged']
+    ['--arm', 'averaged'],
+    ['--arm', 'ellipse']
+]
+
+REJECTIONS = [
+    ['--arm', 'free'],
+    ['--arm', 'shuffled', '--weight', '0.3'],
+    ['--arm', 'ellipse', '--weight', '0.3']
 ]
 
 def record(
@@ -119,7 +127,7 @@ class TestTerminalCommandCohort:
         assert pathlib.Path(os.path.join(directory, 'reflacx.csv')).is_file()
         assert pathlib.Path(os.path.join(directory, 'vindr-cxr.csv')).is_file()
 
-    def test_missing(
+    def test_absence(
         self,
         tmp_path: pathlib.Path,
         monkeypatch: pytest.MonkeyPatch,
@@ -289,7 +297,7 @@ class TestTerminalCommandResize:
         output = capsys.readouterr()
 
         assert output.out == ''
-        assert output.err == 'ERROR: conversions.csv lacks images, so run the convert command first: 3\n'
+        assert output.err == 'ERROR: conversions.csv lacks images: 3; run cxrgaze convert first\n'
 
 class TestTerminalCommandTrain:
 
@@ -305,9 +313,23 @@ class TestTerminalCommandTrain:
         output = capsys.readouterr()
 
         assert output.out == ''
-        assert 'Give --weight for the paired, shuffled, matched and averaged arms, and not for the free arm' in output.err
+        assert 'Give --weight for the paired, shuffled, matched, averaged and ellipse arms, and not for the free arm' in output.err
 
-    def test_missing(
+    @pytest.mark.parametrize('arguments', REJECTIONS)
+    def test_positive(
+        self,
+        arguments: list[str],
+        capsys: pytest.CaptureFixture[str]
+    ) -> None:
+
+        assert cxrgaze.terminal.main(['train', '--seed', '0', '--positive', *arguments]) == 2
+
+        output = capsys.readouterr()
+
+        assert output.out == ''
+        assert 'Give --positive only for the paired and matched arms' in output.err
+
+    def test_absence(
         self,
         tmp_path: pathlib.Path,
         monkeypatch: pytest.MonkeyPatch,
@@ -354,7 +376,7 @@ class TestTerminalCommandCheck:
         assert output.out == ''
         assert output.err == 'ERROR: The provisional model is missing; run cxrgaze train --arm paired --seed 0 --weight 0.3 first\n'
 
-    def test_missing(
+    def test_absence(
         self,
         tmp_path: pathlib.Path,
         monkeypatch: pytest.MonkeyPatch,
@@ -601,6 +623,134 @@ class TestTerminalCommandAnalyse:
 
         assert output.out == ''
         assert output.err == 'ERROR: evaluation/test/rows/pairs.csv is missing; run cxrgaze evaluate test first\n'
+
+class TestTerminalCommandDiagnose:
+
+    def test_checkpoints(
+        self,
+        tmp_path: pathlib.Path,
+        monkeypatch: pytest.MonkeyPatch,
+        capsys: pytest.CaptureFixture[str]
+    ) -> None:
+
+        monkeypatch.chdir(tmp_path)
+        monkeypatch.setenv('CXRGAZE_DATASET_DIRECTORY', str(tmp_path))
+        monkeypatch.setenv('CXRGAZE_COHORT_DIRECTORY', str(tmp_path))
+        monkeypatch.setenv('CXRGAZE_CACHE_DIRECTORY', str(tmp_path))
+        monkeypatch.setenv('CXRGAZE_OUTPUT_DIRECTORY', str(tmp_path))
+
+        assert cxrgaze.terminal.main(['diagnose']) == 1
+
+        output = capsys.readouterr()
+
+        assert output.out == ''
+        assert output.err == 'ERROR: Checkpoints of the main runs are missing: 100\n'
+
+    def test_controls(
+        self,
+        tmp_path: pathlib.Path,
+        monkeypatch: pytest.MonkeyPatch,
+        capsys: pytest.CaptureFixture[str]
+    ) -> None:
+
+        for arm, seed, checkpoint in itertools.product(cxrgaze.training.ARMS, range(1, 11), ('model', 'last')):
+
+            folder = pathlib.Path(os.path.join(tmp_path, 'classifier', arm, '0' if arm == 'free' else '0.3', str(seed)))
+            folder.mkdir(parents = True, exist_ok = True)
+            pathlib.Path(os.path.join(folder, f'{checkpoint}.pt')).touch()
+
+        monkeypatch.chdir(tmp_path)
+        monkeypatch.setenv('CXRGAZE_DATASET_DIRECTORY', str(tmp_path))
+        monkeypatch.setenv('CXRGAZE_COHORT_DIRECTORY', str(tmp_path))
+        monkeypatch.setenv('CXRGAZE_CACHE_DIRECTORY', str(tmp_path))
+        monkeypatch.setenv('CXRGAZE_OUTPUT_DIRECTORY', str(tmp_path))
+
+        assert cxrgaze.terminal.main(['diagnose']) == 1
+
+        output = capsys.readouterr()
+
+        assert output.out == ''
+        assert output.err == 'ERROR: Checkpoints of the ellipse arm are missing: 20; run cxrgaze train --arm ellipse first\n'
+
+    def test_positive(
+        self,
+        tmp_path: pathlib.Path,
+        monkeypatch: pytest.MonkeyPatch,
+        capsys: pytest.CaptureFixture[str]
+    ) -> None:
+
+        for arm, seed, checkpoint in itertools.product((*cxrgaze.training.ARMS, cxrgaze.training.CONTROL), range(1, 11), ('model', 'last')):
+
+            folder = pathlib.Path(os.path.join(tmp_path, 'classifier', arm, '0' if arm == 'free' else '0.3', str(seed)))
+            folder.mkdir(parents = True, exist_ok = True)
+            pathlib.Path(os.path.join(folder, f'{checkpoint}.pt')).touch()
+
+        monkeypatch.chdir(tmp_path)
+        monkeypatch.setenv('CXRGAZE_DATASET_DIRECTORY', str(tmp_path))
+        monkeypatch.setenv('CXRGAZE_COHORT_DIRECTORY', str(tmp_path))
+        monkeypatch.setenv('CXRGAZE_CACHE_DIRECTORY', str(tmp_path))
+        monkeypatch.setenv('CXRGAZE_OUTPUT_DIRECTORY', str(tmp_path))
+
+        assert cxrgaze.terminal.main(['diagnose']) == 1
+
+        output = capsys.readouterr()
+
+        assert output.out == ''
+        assert output.err == 'ERROR: Checkpoints of the positive arms are missing: 40; run cxrgaze train --positive for the paired and matched arms first\n'
+
+class TestTerminalCommandBalance:
+
+    def test_report(
+        self,
+        dataset: pathlib.Path,
+        tmp_path: pathlib.Path,
+        monkeypatch: pytest.MonkeyPatch,
+        capsys: pytest.CaptureFixture[str]
+    ) -> None:
+
+        monkeypatch.chdir(tmp_path)
+        monkeypatch.setenv('CXRGAZE_DATASET_DIRECTORY', str(dataset))
+        monkeypatch.setenv('CXRGAZE_COHORT_DIRECTORY', str(tmp_path))
+        monkeypatch.setenv('CXRGAZE_CACHE_DIRECTORY', str(tmp_path))
+        monkeypatch.setenv('CXRGAZE_OUTPUT_DIRECTORY', str(tmp_path))
+
+        assert cxrgaze.terminal.main(['balance']) == 0
+
+        output = capsys.readouterr()
+
+        with pathlib.Path(os.path.join(tmp_path, 'diagnosis', 'train', 'donors.csv')).open(encoding = 'utf-8', newline = '') as file: rows = list(csv.DictReader(file))
+
+        assert output.out.splitlines() == [
+            'diagnosis/train: 4 train readings with gaze, seeds 1 to 10',
+            '',
+            'shuffled donors: fallbacks 0; means over seeds: same diseases 32.5% (Hamming distance 1.00), same view 65.0%, sex nan%, age band nan%',
+            'matched donors: fallbacks 2; means over seeds: same diseases 50.0% (Hamming distance 0.50), same view 50.0%, sex nan%, age band nan%'
+        ]
+
+        assert output.err == ''
+        assert list(rows[0]) == ['arm', 'seed', 'readings', 'fallbacks', 'exact', 'distance', 'view', 'sex', 'age']
+        assert [(row['arm'], row['seed']) for row in rows] == [(arm, str(seed)) for arm in ('shuffled', 'matched') for seed in range(1, 11)]
+
+    def test_failure(
+        self,
+        tmp_path: pathlib.Path,
+        monkeypatch: pytest.MonkeyPatch,
+        capsys: pytest.CaptureFixture[str]
+    ) -> None:
+
+        monkeypatch.chdir(tmp_path)
+        monkeypatch.setenv('CXRGAZE_DATASET_DIRECTORY', str(tmp_path))
+        monkeypatch.setenv('CXRGAZE_COHORT_DIRECTORY', str(tmp_path))
+        monkeypatch.setenv('CXRGAZE_CACHE_DIRECTORY', str(tmp_path))
+        monkeypatch.setenv('CXRGAZE_OUTPUT_DIRECTORY', str(tmp_path))
+
+        assert cxrgaze.terminal.main(['balance']) == 1
+
+        output = capsys.readouterr()
+
+        assert output.out == ''
+        assert output.err == 'ERROR: metadata_phase_1.csv is missing\n'
+        assert not pathlib.Path(os.path.join(tmp_path, 'diagnosis')).exists()
 
 class TestTerminalCommandExport:
 
