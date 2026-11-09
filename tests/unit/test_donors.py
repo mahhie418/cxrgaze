@@ -55,6 +55,12 @@ def test_donors_match_fallback() -> None:
     assert all(assignment['xxx1'] == 'xxx3' and assignment['xxx2'] == 'xxx3' and assignment['xxx3'] == 'xxx2' for assignment in assignments)
     assert {assignment['xxx4'] for assignment in assignments} == {'xxx2', 'xxx3'}
 
+def test_donors_fallback_groups() -> None:
+
+    readings = [reading('xxx1', '1', 'Atelectasis', 'Pleural abnormality'), reading('xxx2', '1', 'Atelectasis'), reading('xxx3', '2', 'Atelectasis'), reading('xxx4', '3'), reading('xxx5', '4', 'Pneumothorax'), reading('xxx6', '4', 'Pneumothorax'), reading('xxx7', '5', 'Pneumothorax')]
+
+    assert cxrgaze.donors.fallbacks(readings) == {'xxx1', 'xxx4', 'xxx5', 'xxx6', 'xxx7'}
+
 def test_donors_match_rejection() -> None:
 
     readings = [reading('xxx1', '1', 'Atelectasis'), reading('xxx2', '1')]

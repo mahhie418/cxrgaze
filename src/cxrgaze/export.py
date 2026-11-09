@@ -12,7 +12,7 @@ SOURCES = ('evaluation', 'analysis', 'diagnosis')
 # Description of the exported files, written next to them.
 README = """# cxrgaze aggregates
 
-Aggregates of the evaluations (`evaluation/<set>/`), analyses (`analysis/<set>/`) and diagnostics (`diagnosis/validation/`) of the main runs. No file holds a row per image: those stay in the `rows` folders on the server. The sets are `validation` (REFLACX validation), `test` (the REFLACX test), `external` (the VinDr-CXR test) and `readers` (the REFLACX phases that every radiologist read).
+Aggregates of the evaluations (`evaluation/<set>/`), analyses (`analysis/<set>/`) and diagnostics (`diagnosis/validation/` and `diagnosis/train/`) of the main runs. No file holds a row per image: those stay in the `rows` folders on the server. The sets are `validation` (REFLACX validation), `test` (the REFLACX test), `external` (the VinDr-CXR test) and `readers` (the REFLACX phases that every radiologist read).
 
 Map sources are the arms (`paired`, `shuffled`, `matched`, `averaged` and `free`, each with ten seeds and the checkpoints `model`, the best validation epoch, and `last`) and the static maps (`lesion prior`, `gaze prior`, `global gaze prior`, `centre`, `uniform`, the 7 by 7 `ceiling` and, on `readers`, the other readers' gaze as `human` and `human ceiling`). Localisation metrics:
 
@@ -49,6 +49,12 @@ The arms include the positive control `ellipse`, trained with the union of each 
 - `maps.csv`: arm, seed, checkpoint, map (`disease`, each disease's own rectified class activation map; `mean`, their mean over the diseases; or `attention`, the softmax over the feature grid of the signed mean map that the loss compares with the gaze), disease, pairs, and the means of auc, plain, iou and hit over the pairs at certainty 3.
 - `reach.csv`: arm, seed, checkpoint, map (`attention` over the images with gaze, or `disease`, each disease's rectified map over its pairs at certainty 3), disease, pairs, and correlation (the mean Pearson correlation with the reading's own gaze on the 7 by 7 grid).
 - `control.csv`: contrast (`ellipse - free`, `ellipse - paired`, `ellipse - positive paired`, `positive paired - free`, `positive paired - positive matched` or `positive paired - paired`, on the disease maps), metric (auc or plain), checkpoint, disease (empty for the mean over diseases), and the estimate, lower, upper, error, patients and seeds of the two-way bootstrap, as in estimates.csv.
+
+## diagnosis/train/
+
+How the donors of the shuffled and matched arms, drawn again with each training seed, compare with the training readings that take their gaze.
+
+- `donors.csv`: arm, seed, readings (training readings with gaze), fallbacks (readings that the matched arm gives a donor by the nearest pattern of diseases instead of within their own pattern), exact (share of the readings whose donor has the same primary diseases), distance (mean Hamming distance between the two patterns), and view, sex and age (shares of the readings whose donor has the same view position, sex or age band, among those where both are known).
 """
 
 def collect(

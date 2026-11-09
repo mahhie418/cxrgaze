@@ -103,6 +103,10 @@ _EFFECT = 'mde.json'
 # Folder of the diagnostics under the output directory.
 _DIAGNOSIS = 'diagnosis'
 
+# Attributes of the image that the balance command compares between each reading and its donor: the
+# view position, the sex and the age band.
+_TRAITS = ('view', 'sex', 'age')
+
 # Contrasts of the diagnostics, each an arm minus another: the positive control against the gaze-free
 # arm, which it should beat if the alignment can carry locations into the maps, and against the paired
 # arm with the gaze on every reading or only on the readings with ellipses; then that positive paired
@@ -205,10 +209,23 @@ def _build() -> argparse.ArgumentParser:
     analysis.set_defaults(handler = _analyse)
     diagnosis = commands.add_parser('diagnose', help = 'check on validation whether the gaze reaches the maps that the evaluation scores')
     diagnosis.set_defaults(handler = _diagnose)
+    balancing = commands.add_parser('balance', help = 'compare the donors of the shuffled and matched arms with their readings for every seed')
+    balancing.set_defaults(handler = _balance)
     exporting = commands.add_parser('export', help = 'copy the aggregates of every evaluation and analysis, without their per-image rows, into one folder')
     exporting.set_defaults(handler = _export)
 
     return parser
+
+def _agreement(
+    donors: dict[str, str],
+    patterns: dict[str, tuple[bool, ...]],
+    traits: dict[str, dict[str, str | None]]
+) -> dict[str, float]:
+
+    distances = [sum(mine != theirs for mine, theirs in zip(patterns[recipient], patterns[donor], strict = True)) for recipient, donor in donors.items()]
+    agreements = {name: [traits[recipient][name] == traits[donor][name] for recipient, donor in donors.items() if traits[recipient][name] and traits[donor][name]] for name in _TRAITS}
+
+    return {'exact': float(numpy.mean([distance == 0 for distance in distances])), 'distance': float(numpy.mean(distances)), **{name: float(numpy.mean(values)) if values else math.nan for name, values in agreements.items()}}
 
 def _analyse(
     namespace: argparse.Namespace
@@ -267,6 +284,47 @@ def _analyse(
     if subgroups: print()
 
     for name in dict.fromkeys(row['subgroup'] for row in subgroups): print(f'{' - '.join(_HYPOTHESES[0])} by {name}: {', '.join(f'{row['level']} {row['estimate']:+.3f} ({row['lower']:+.3f} to {row['upper']:+.3f}; {row['pairs']} pairs)' for row in subgroups if row['subgroup'] == name and row['estimand'] == ' - '.join(_HYPOTHESES[0]))}')
+
+    return 0
+
+def _balance(
+    _: argparse.Namespace
+) -> int:
+
+    try:
+
+        settings = cxrgaze.configuration.load()
+        readings = cxrgaze.reflacx.read(settings.cxrgaze_dataset_directory)
+        splits = cxrgaze.split.assign(readings, generator = numpy.random.default_rng(cxrgaze.split.SEED))
+        members = [reading for reading in readings if splits.get(reading.reading) == 'train' and reading.gaze]
+        assignments = {(arm, seed): _assign(arm, members, seed) for arm in ('shuffled', 'matched') for seed in _SEEDS}
+        attributes = cxrgaze.attributes.read(settings.cxrgaze_dataset_directory, members)
+
+    except (cxrgaze.configuration.ConfigurationError, cxrgaze.reflacx.REFLACXError, cxrgaze.split.SplitError, cxrgaze.donors.DonorError, cxrgaze.attributes.MIMICError) as error:
+
+        print(f'ERROR: {error}', file = sys.stderr)
+
+        return 1
+
+    patterns = {reading.reading: cxrgaze.donors.pattern(reading) for reading in members}
+    fallbacks = {'shuffled': 0, 'matched': len(cxrgaze.donors.fallbacks(members))}
+    traits = {reading: {'view': attribute.view or None, 'sex': attribute.sex, 'age': None if attribute.age is None else cxrgaze.attributes.band(attribute.age)} for reading, attribute in attributes.items()}
+    measures = {key: _agreement(donors, patterns, traits) for key, donors in assignments.items()}
+    rows = [{'arm': arm, 'seed': seed, 'readings': len(members), 'fallbacks': fallbacks[arm], **values} for (arm, seed), values in measures.items()]
+
+    directory = pathlib.Path(os.path.join(settings.cxrgaze_output_directory, _DIAGNOSIS, 'train'))
+    directory.mkdir(parents = True, exist_ok = True)
+
+    _write(pathlib.Path(os.path.join(directory, 'donors.csv')), rows)
+
+    print(f'{_DIAGNOSIS}/train: {len(members)} train readings with gaze, seeds {_SEEDS[0]} to {_SEEDS[-1]}')
+    print()
+
+    for arm, count in fallbacks.items():
+
+        means = {name: float(numpy.mean([values[name] for (source, _), values in measures.items() if source == arm])) for name in ('exact', 'distance', *_TRAITS)}
+
+        print(f'{arm} donors: fallbacks {count}; means over seeds: same diseases {means['exact']:.1%} (Hamming distance {means['distance']:.2f}), same view {means['view']:.1%}, sex {means['sex']:.1%}, age band {means['age']:.1%}')
 
     return 0
 

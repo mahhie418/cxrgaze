@@ -698,6 +698,60 @@ class TestTerminalCommandDiagnose:
         assert output.out == ''
         assert output.err == 'ERROR: Checkpoints of the positive arms are missing: 40; run cxrgaze train --positive for the paired and matched arms first\n'
 
+class TestTerminalCommandBalance:
+
+    def test_report(
+        self,
+        dataset: pathlib.Path,
+        tmp_path: pathlib.Path,
+        monkeypatch: pytest.MonkeyPatch,
+        capsys: pytest.CaptureFixture[str]
+    ) -> None:
+
+        monkeypatch.chdir(tmp_path)
+        monkeypatch.setenv('CXRGAZE_DATASET_DIRECTORY', str(dataset))
+        monkeypatch.setenv('CXRGAZE_COHORT_DIRECTORY', str(tmp_path))
+        monkeypatch.setenv('CXRGAZE_CACHE_DIRECTORY', str(tmp_path))
+        monkeypatch.setenv('CXRGAZE_OUTPUT_DIRECTORY', str(tmp_path))
+
+        assert cxrgaze.terminal.main(['balance']) == 0
+
+        output = capsys.readouterr()
+
+        with pathlib.Path(os.path.join(tmp_path, 'diagnosis', 'train', 'donors.csv')).open(encoding = 'utf-8', newline = '') as file: rows = list(csv.DictReader(file))
+
+        assert output.out.splitlines() == [
+            'diagnosis/train: 4 train readings with gaze, seeds 1 to 10',
+            '',
+            'shuffled donors: fallbacks 0; means over seeds: same diseases 32.5% (Hamming distance 1.00), same view 65.0%, sex nan%, age band nan%',
+            'matched donors: fallbacks 2; means over seeds: same diseases 50.0% (Hamming distance 0.50), same view 50.0%, sex nan%, age band nan%'
+        ]
+
+        assert output.err == ''
+        assert list(rows[0]) == ['arm', 'seed', 'readings', 'fallbacks', 'exact', 'distance', 'view', 'sex', 'age']
+        assert [(row['arm'], row['seed']) for row in rows] == [(arm, str(seed)) for arm in ('shuffled', 'matched') for seed in range(1, 11)]
+
+    def test_failure(
+        self,
+        tmp_path: pathlib.Path,
+        monkeypatch: pytest.MonkeyPatch,
+        capsys: pytest.CaptureFixture[str]
+    ) -> None:
+
+        monkeypatch.chdir(tmp_path)
+        monkeypatch.setenv('CXRGAZE_DATASET_DIRECTORY', str(tmp_path))
+        monkeypatch.setenv('CXRGAZE_COHORT_DIRECTORY', str(tmp_path))
+        monkeypatch.setenv('CXRGAZE_CACHE_DIRECTORY', str(tmp_path))
+        monkeypatch.setenv('CXRGAZE_OUTPUT_DIRECTORY', str(tmp_path))
+
+        assert cxrgaze.terminal.main(['balance']) == 1
+
+        output = capsys.readouterr()
+
+        assert output.out == ''
+        assert output.err == 'ERROR: metadata_phase_1.csv is missing\n'
+        assert not pathlib.Path(os.path.join(tmp_path, 'diagnosis')).exists()
+
 class TestTerminalCommandExport:
 
     def test_files(
