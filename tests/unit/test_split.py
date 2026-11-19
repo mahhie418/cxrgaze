@@ -58,6 +58,13 @@ def test_split_phase_exclusion() -> None:
 
     assert list(cxrgaze.split.assign(readings, generator = numpy.random.default_rng(0))) == ['xxx2']
 
+def test_split_reader_exclusion() -> None:
+
+    readings = [reading('xxx1', '1', 'train'), reading('xxx2', '2', 'test'), reading('xxx3', '1', 'train', phase = 1), reading('xxx4', '2', 'test', phase = 2), reading('xxx5', '3', 'train', phase = 1)]
+    splits = cxrgaze.split.assign(readings, generator = numpy.random.default_rng(0))
+
+    assert [item.reading for item in cxrgaze.split.readers(readings, splits)] == ['xxx4', 'xxx5']
+
 def test_split_seed_reproduction() -> None:
 
     readings = [reading(f'xxx{index}', str(index), 'train', 'Atelectasis' if index % 4 else 'Consolidation') for index in range(50)]

@@ -69,8 +69,8 @@ _CHECKPOINTS = ('model', 'last')
 _PROVISIONAL = ('paired', _WEIGHT, 0)
 
 # Sets that the evaluate command scores: REFLACX validation, the REFLACX test, the VinDr-CXR test
-# and the images of the REFLACX phases that every radiologist read. The two test sets each get
-# their own minimum detectable effect.
+# and the images of the REFLACX phases that every radiologist read, without the patients of
+# training and validation. The two test sets each get their own minimum detectable effect.
 _TARGETS = ('validation', 'test', 'external', 'readers')
 _TESTS = ('test', 'external')
 
@@ -1034,7 +1034,7 @@ def _gather(
     readings = cxrgaze.reflacx.read(dataset)
     splits = cxrgaze.split.assign(readings, generator = numpy.random.default_rng(cxrgaze.split.SEED))
     train = [reading for reading in readings if splits.get(reading.reading) == 'train']
-    members = [reading for reading in readings if (reading.phase != cxrgaze.reflacx.MAIN if target == 'readers' else splits.get(reading.reading) == target)]
+    members = cxrgaze.split.readers(readings, splits) if target == 'readers' else [reading for reading in readings if splits.get(reading.reading) == target]
     ellipses = {reading.reading: cxrgaze.ellipses.read(dataset, reading) for reading in _track([*train, *members], 'Reading ellipses')}
     fixations = {reading.reading: cxrgaze.fixations.read(dataset, reading) for reading in _track(train, 'Reading fixations') if reading.gaze}
     attributes = cxrgaze.attributes.read(dataset, train)
