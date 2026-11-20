@@ -37,6 +37,17 @@ def test_explanations_batch_independence(
 
     assert numpy.allclose(cxrgaze.explanations.draw(classifier, images), whole, rtol = 1e-4, atol = 1e-4)
 
+def test_explanations_drawing_time(
+    monkeypatch: pytest.MonkeyPatch
+) -> None:
+
+    monkeypatch.setattr(cxrgaze.explanations, 'DURATION', 0.01)
+
+    measurement = cxrgaze.explanations.clock(cxrgaze.classifier.Classifier(weights = None))
+
+    assert measurement.median > 0
+    assert measurement.number_per_run * len(measurement.times) >= 1
+
 def test_explanations_centre_map() -> None:
 
     centre = cxrgaze.explanations.centre(size = 4)

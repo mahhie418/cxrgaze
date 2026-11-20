@@ -9,6 +9,7 @@ import numpy
 import pytest
 
 import cxrgaze.bootstrap
+import cxrgaze.explanations
 import cxrgaze.labels
 import cxrgaze.localisation
 import cxrgaze.product
@@ -756,6 +757,24 @@ class TestTerminalCommandBalance:
         assert output.out == ''
         assert output.err == 'ERROR: metadata_phase_1.csv is missing\n'
         assert not pathlib.Path(os.path.join(tmp_path, 'diagnosis')).exists()
+
+class TestTerminalCommandProfile:
+
+    def test_report(
+        self,
+        monkeypatch: pytest.MonkeyPatch,
+        capsys: pytest.CaptureFixture[str]
+    ) -> None:
+
+        monkeypatch.setattr(cxrgaze.explanations, 'DURATION', 0.01)
+
+        assert cxrgaze.terminal.main(['profile']) == 0
+
+        output = capsys.readouterr()
+
+        assert output.out.startswith('classifier: 6953734 trainable parameters, 2.755 billion multiply-accumulate operations on one image of 224 by 224 pixels\nexplanation maps of one image: median ')
+        assert ' runs, device ' in output.out
+        assert output.err == ''
 
 class TestTerminalCommandExport:
 

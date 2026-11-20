@@ -217,6 +217,8 @@ def _build() -> argparse.ArgumentParser:
     diagnosis.set_defaults(handler = _diagnose)
     balancing = commands.add_parser('balance', help = 'compare the donors of the shuffled and matched arms with their readings for every seed')
     balancing.set_defaults(handler = _balance)
+    profiling = commands.add_parser('profile', help = 'count the parameters and multiply-accumulate operations of the classifier and time its explanation maps of one image')
+    profiling.set_defaults(handler = _profile)
     exporting = commands.add_parser('export', help = 'copy the aggregates of every evaluation and analysis, without their per-image rows, into one folder')
     exporting.set_defaults(handler = _export)
 
@@ -1285,6 +1287,21 @@ def _priors(
     for label in cxrgaze.labels.DISEASES: print(f'{label} gaze prior: {sum((reading.certainties[label] or 0) >= cxrgaze.labels.THRESHOLD for reading in readings if reading.gaze)} train readings{_centre(specific[label])}')
 
     print(f'global gaze prior: {sum(reading.gaze for reading in readings)} train readings{_centre(overall)}')
+
+def _profile(
+    _: argparse.Namespace
+) -> int:
+
+    device = torch.device('cuda' if torch.cuda.is_available() else 'cpu')
+    classifier = cxrgaze.classifier.Classifier(weights = None).to(device)
+    parameters, operations = cxrgaze.classifier.count(classifier)
+    measurement = cxrgaze.explanations.clock(classifier)
+    name = f' ({torch.cuda.get_device_name(device)})' if device.type == 'cuda' else ''
+
+    print(f'classifier: {parameters} trainable parameters, {operations / 1e9:.3f} billion multiply-accumulate operations on one image of {cxrgaze.geometry.SIZE} by {cxrgaze.geometry.SIZE} pixels')
+    print(f'explanation maps of one image: median {measurement.median * 1000:.1f} ms (interquartile range {measurement.iqr * 1000:.1f} ms) over {measurement.number_per_run * len(measurement.times)} runs, device {device}{name}')
+
+    return 0
 
 def _push(
     readings: list[cxrgaze.reflacx.Reading],

@@ -3,8 +3,10 @@
 import typing
 
 import torch
+import torch.utils.flop_counter
 import torchxrayvision
 
+import cxrgaze.geometry
 import cxrgaze.labels
 
 # DenseNet-121 pretrained on CheXpert only, which shares no images with MIMIC-CXR or VinDr-CXR.
@@ -115,6 +117,35 @@ class Classifier(torch.nn.Module):
         """
 
         return super().__call__(images)
+
+def count(
+    classifier: Classifier
+) -> tuple[int, int]:
+
+    """Counts the trainable parameters and the multiply-accumulate operations on one image.
+
+    torch.utils.flop_counter counts each multiply-accumulate of the
+    convolutions and the matrix products as two operations, so the count is
+    half its total. For torchvision's DenseNet-121, that half equals the 2.834
+    billion operations that torchvision gives for the model.
+
+    Args:
+        classifier: Classifier, on the device to run on.
+
+    Returns:
+        The number of trainable parameters and the number of multiply-accumulate
+        operations on one image of cxrgaze.geometry.SIZE pixels on each side.
+    """
+
+    device = next(classifier.parameters()).device
+    images = torch.zeros(1, 1, cxrgaze.geometry.SIZE, cxrgaze.geometry.SIZE, device = device)
+    counter = torch.utils.flop_counter.FlopCounterMode(display = False)
+
+    classifier.eval()
+
+    with torch.no_grad(), counter: classifier(images)
+
+    return sum(parameter.numel() for parameter in classifier.parameters() if parameter.requires_grad), counter.get_total_flops() // 2
 
 def normalise(
     images: torch.Tensor
