@@ -137,6 +137,12 @@ def test_fixations_duration_weighting() -> None:
     assert numpy.isclose(heatmap[0, 0], 0.25)
     assert numpy.isclose(heatmap[3, 3], 0.75)
 
+def test_fixations_screen_share() -> None:
+
+    shares = [cxrgaze.fixations.visible(fixation(16, 16, 8, display = display), reading(32, 16)) for display in [(-8, -4, 40, 20), (0, 0, 16, 16), (8, 4, 24, 12), (40, 0, 48, 16)]]
+
+    assert shares == [1., 0.5, 0.25, 0.]
+
 def test_fixations_heatmap_empty() -> None:
 
     heatmaps = [cxrgaze.fixations.draw([], reading(32, 32), size = 4), cxrgaze.fixations.draw([fixation(16, 16, 8, duration = 0)], reading(32, 32), size = 4)]

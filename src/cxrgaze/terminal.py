@@ -528,13 +528,13 @@ def _cohort(
     phases = collections.Counter(reading.phase for reading in readings)
     groups = {name: [reading for reading in readings if splits.get(reading.reading) == name] for name in cxrgaze.split.SPLITS}
     absences = {reading.image for reading in _track(readings, 'Checking files') if not cxrgaze.reflacx.locate(settings.cxrgaze_dataset_directory, reading).is_file()}
-    masks = [not cxrgaze.ellipses.draw(ellipses[reading.reading], label, reading).any() for reading in _track(readings, 'Drawing masks') for label in cxrgaze.labels.DISEASES if (reading.certainties[label] or 0) >= cxrgaze.labels.THRESHOLD]
+    masks = {(reading.reading, label): bool(cxrgaze.ellipses.draw(ellipses[reading.reading], label, reading).any()) for reading in _track(readings, 'Drawing masks') for label in cxrgaze.labels.DISEASES if (reading.certainties[label] or 0) >= cxrgaze.labels.THRESHOLD}
     heatmaps = [not cxrgaze.fixations.draw(fixations[reading.reading], reading).any() for reading in _track(readings, 'Drawing heatmaps') if reading.gaze]
     images = {reading.image: attributes[reading.reading] for reading in readings}.values()
     views = collections.Counter(image.view or 'unknown' for image in images)
     sexes = collections.Counter(image.sex or 'unknown' for image in images)
     bands = collections.Counter('unknown' if image.age is None else cxrgaze.attributes.band(image.age) for image in images)
-    outlines = [not cxrgaze.boxes.draw(boxes.get(radiograph.image, []), label, radiograph).any() for radiograph in _track(radiographs, 'Drawing box masks') if radiograph.split == 'test' for label in cxrgaze.labels.DISEASES if radiograph.labels[label]]
+    outlines = {(radiograph.image, label): bool(cxrgaze.boxes.draw(boxes.get(radiograph.image, []), label, radiograph).any()) for radiograph in _track(radiographs, 'Drawing box masks') if radiograph.split == 'test' for label in cxrgaze.labels.DISEASES if radiograph.labels[label]}
 
     print(f'{path.name}: {len(readings)} readings ({', '.join(f'phase {phase}: {count}' for phase, count in sorted(phases.items()))})')
     print(f'patients: {len({reading.patient for reading in readings})}, images: {len({reading.image for reading in readings})}, missing JPG. files: {len(absences)}')
@@ -549,7 +549,7 @@ def _cohort(
     for label in cxrgaze.labels.DISEASES: print(f'{label} positives (certainty >= {cxrgaze.labels.THRESHOLD}): {', '.join(f'{name} {sum((reading.certainties[label] or 0) >= cxrgaze.labels.THRESHOLD for reading in group)}' for name, group in groups.items())}')
 
     print()
-    print(f'ellipses: {sum(map(len, ellipses.values()))} in {len(ellipses)} readings, masks: {len(masks)} (primary positives, certainty >= {cxrgaze.labels.THRESHOLD}), empty: {sum(masks)}')
+    print(f'ellipses: {sum(map(len, ellipses.values()))} in {len(ellipses)} readings, masks: {len(masks)} (primary positives, certainty >= {cxrgaze.labels.THRESHOLD}), empty: {len(masks) - sum(masks.values())}')
     print(f'fixations: {sum(map(len, fixations.values()))} in {len(fixations)} readings, heatmaps: {len(heatmaps)}, empty: {sum(heatmaps)}')
     print()
     print(f'{table.name}: {len(radiographs)} images ({', '.join(f'{split}: {sum(radiograph.split == split for radiograph in radiographs)}' for split in cxrgaze.vindrcxr.SPLITS)})')
@@ -558,8 +558,9 @@ def _cohort(
     for label in cxrgaze.labels.DISEASES: print(f'{label} positives ({cxrgaze.vindrcxr.QUORUM} or more of 3 readers in train): {', '.join(f'{split} {sum(radiograph.labels[label] for radiograph in radiographs if radiograph.split == split)}' for split in cxrgaze.vindrcxr.SPLITS)}')
 
     print()
-    print(f'boxes: {sum(map(len, boxes.values()))} in {len(boxes)} test images, masks: {len(outlines)} (test positives), empty: {sum(outlines)}')
+    print(f'boxes: {sum(map(len, boxes.values()))} in {len(boxes)} test images, masks: {len(outlines)} (test positives), empty: {len(outlines) - sum(outlines.values())}; test images with a box mask of a primary disease: {len({image for (image, _), present in outlines.items() if present})} of {sum(radiograph.split == 'test' for radiograph in radiographs)}')
 
+    _partitions(readings, splits, attributes, masks, fixations)
     _priors(groups['train'], ellipses, fixations, radiographs, annotations)
     _donors(members, shuffled, matched)
 
@@ -1218,6 +1219,46 @@ def _localise(
 
     return thresholds, summary
 
+def _partitions(
+    readings: list[cxrgaze.reflacx.Reading],
+    splits: dict[str, cxrgaze.split.Split],
+    attributes: dict[str, cxrgaze.attributes.Attributes],
+    masks: dict[tuple[str, str], bool],
+    fixations: dict[str, list[cxrgaze.fixations.Fixation]]
+) -> None:
+
+    members = cxrgaze.split.readers(readings, splits)
+    kept = {reading.reading for reading in members}
+    others = [reading for reading in readings if reading.phase != cxrgaze.reflacx.MAIN]
+    left = [reading for reading in others if reading.reading not in kept]
+    phases = {phase: [reading for reading in readings if reading.phase == phase] for phase in sorted({reading.phase for reading in readings})}
+    groups = {**{name: [reading for reading in readings if splits.get(reading.reading) == name] for name in cxrgaze.split.SPLITS}, 'readers': members}
+
+    print()
+
+    for phase, group in phases.items(): print(f'phase {phase}: {len(group)} readings of {len({reading.image for reading in group})} images ({len({reading.patient for reading in group})} patients), {sum(reading.gaze for reading in group)} with gaze')
+
+    print(f'readers: phases {' and '.join(str(phase) for phase in sorted({reading.phase for reading in others}))}, left out: {len({reading.image for reading in left})} images ({len({reading.patient for reading in left})} patients) of patients in train or validation')
+
+    for name, group in groups.items():
+
+        images = {reading.image: attributes[reading.reading] for reading in group}
+        owners = [[reading for reading in group if reading.image == image] for image in images]
+        positives = sum(any(cxrgaze.evaluation.agree(owner, label, cxrgaze.labels.THRESHOLD) and any(masks.get((reading.reading, label), False) for reading in owner) for label in cxrgaze.labels.DISEASES) for owner in owners)
+        views = collections.Counter(image.view or 'unknown' for image in images.values())
+        sexes = collections.Counter(image.sex or 'unknown' for image in images.values())
+        bands = collections.Counter('unknown' if image.age is None else cxrgaze.attributes.band(image.age) for image in images.values())
+        ages = [image.age for image in images.values() if image.age is not None]
+        shares = [cxrgaze.fixations.visible(fixation, reading) for reading in group if reading.gaze for fixation in fixations[reading.reading]]
+        partial = [share for share in shares if share < 1]
+
+        print()
+        print(f'{name}: {len(images)} images ({len({reading.patient for reading in group})} patients), {positives} with a mask of a primary disease')
+        print(f'{name} images by view: {', '.join(f'{view} {count}' for view, count in sorted(views.items())) or 'none'}')
+        print(f'{name} images by sex: {', '.join(f'{sex} {sexes[sex]}' for sex in (*cxrgaze.attributes.SEXES, 'unknown'))}')
+        print(f'{name} images by age band: {', '.join(f'{band} {bands[band]}' for band in (*cxrgaze.attributes.BANDS, 'unknown'))}{_quartiles('age', ages, 'g')}')
+        print(f'{name} fixations: {len(shares)} in {sum(reading.gaze for reading in group)} readings, with part of the image off screen: {len(partial)}{f' ({len(partial) / len(shares):.1%}){_quartiles('image share on screen in those', partial, '.3f')}' if partial else ''}')
+
 def _priors(
     readings: list[cxrgaze.reflacx.Reading],
     ellipses: dict[str, list[cxrgaze.ellipses.Ellipse]],
@@ -1268,6 +1309,18 @@ def _push(
     print(f'gaze heatmaps pushed out by the augmentation ({cxrgaze.training.EPOCHS} draws per train reading, seed {_SEED}): mean {numpy.mean(gaze):.1%}, at most {max(gaze, default = math.nan):.1%}')
 
     for label, shares in lesions.items(): print(f'{label} ellipse masks pushed out by the augmentation: mean {numpy.mean(shares):.1%}, wholly in {numpy.mean(numpy.array(shares) == 1):.1%} of draws')
+
+def _quartiles(
+    name: str,
+    values: list[int] | list[float],
+    style: str
+) -> str:
+
+    if not values: return ''
+
+    lower, median, upper = (float(value) for value in numpy.quantile(values, (0.25, 0.5, 0.75)))
+
+    return f'; {name}: median {median:{style}} (quartiles {lower:{style}} to {upper:{style}})'
 
 def _read(
     output: pathlib.Path,
