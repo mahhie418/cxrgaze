@@ -79,6 +79,21 @@ def test_evaluation_map_scores() -> None:
     assert [list(score)[:2] for score in scores] == [['auc', 'pa'], ['auc', 'outside']]
     assert [score['hit'] for score in scores] == [1., 1.]
 
+def test_evaluation_support_shares() -> None:
+
+    frequency = numpy.ones((4, 4))
+    frequency[1, 1] = 0.
+
+    pairs = [dataclasses.replace(pair('Atelectasis', 3), frequency = frequency)]
+
+    explanations = numpy.zeros((1, 4, 4))
+    explanations[:, 1, 1] = 1.
+
+    scores = cxrgaze.evaluation.measure(pairs, explanations, support = True)
+
+    assert 'mass' not in cxrgaze.evaluation.measure(pairs, explanations)[0]
+    assert (scores[0]['mass'], scores[0]['peak']) == (1., 1.)
+
 def test_evaluation_score_means() -> None:
 
     pairs = [pair('Atelectasis', 3), pair('Atelectasis', 3), pair('Atelectasis', 4), pair('Pneumothorax', 3)]

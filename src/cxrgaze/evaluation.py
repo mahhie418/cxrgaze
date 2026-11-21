@@ -135,7 +135,9 @@ def weigh(
 
 def measure(
     pairs: collections.abc.Sequence[Pair],
-    explanations: numpy.typing.NDArray[numpy.floating]
+    explanations: numpy.typing.NDArray[numpy.floating],
+    *,
+    support: bool = False
 ) -> list[dict[str, float]]:
 
     """Scores one map of each pair with cxrgaze.localisation.score.
@@ -145,12 +147,15 @@ def measure(
                worker; pairs that share a disease share their priors, which then
                travel once.
         explanations: Map of each pair, with shape (pairs, size, size).
+        support: Whether to add the shares of the map outside the support of
+                 the pair's lesion prior, where no training mask fell and its
+                 pixel frequency is zero (cxrgaze.localisation.spill).
 
     Returns:
         The scores of each pair.
     """
 
-    return [cxrgaze.localisation.score(explanation, pair.mask, pair.region, pair.priors, pair.frequency) for pair, explanation in zip(pairs, explanations, strict = True)]
+    return [cxrgaze.localisation.score(explanation, pair.mask, pair.region, pair.priors, pair.frequency) | (cxrgaze.localisation.spill(explanation, pair.frequency > 0) if support else {}) for pair, explanation in zip(pairs, explanations, strict = True)]
 
 def cross(
     pairs: collections.abc.Sequence[Pair],

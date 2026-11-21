@@ -123,8 +123,8 @@ _COMPARISONS = (
 # Localisation scores that the probe command records for each pair, by the names of
 # cxrgaze.localisation.score, and the scores that it bootstraps, with iou at each disease's IoU
 # threshold from validation, each with the label of its printed summary.
-_MEASURES = ('auc', 'smoothed', 'cross-fitted', 'plain', *(f'iou {threshold:g}' for threshold in cxrgaze.localisation.THRESHOLDS), 'hit')
-_LABELS = {'auc': 'lesion-prior AUC.', 'smoothed': 'smoothed-prior AUC.', 'cross-fitted': 'cross-fitted-prior AUC.', 'plain': 'plain AUC.', 'iou': 'mIoU.', 'hit': 'hit rate'}
+_MEASURES = ('auc', 'smoothed', 'cross-fitted', 'plain', *(f'iou {threshold:g}' for threshold in cxrgaze.localisation.THRESHOLDS), 'hit', 'mass', 'peak')
+_LABELS = {'auc': 'lesion-prior AUC.', 'smoothed': 'smoothed-prior AUC.', 'cross-fitted': 'cross-fitted-prior AUC.', 'plain': 'plain AUC.', 'iou': 'mIoU.', 'hit': 'hit rate', 'mass': 'mass outside the prior', 'peak': 'maxima outside the prior'}
 
 # Hypotheses on each test set in their fixed order, each a map source minus another: the paired
 # arm against the matched, the shuffled and the averaged arms. The first gives the minimum
@@ -1339,9 +1339,9 @@ def _probe(
 
             classifier.load_state_dict(torch.load(path, map_location = device, weights_only = True))
 
-            scores[arm, seed, checkpoint] = _score(executor, pairs, cxrgaze.explanations.draw(classifier, images[positions])[rows, columns])
+            scores[arm, seed, checkpoint] = _score(executor, pairs, cxrgaze.explanations.draw(classifier, images[positions])[rows, columns], support = True)
 
-        for name, explanations in _track(statics.items(), 'Probing static maps', total = len(statics)): scores[name, None, None] = _score(executor, pairs, explanations)
+        for name, explanations in _track(statics.items(), 'Probing static maps', total = len(statics)): scores[name, None, None] = _score(executor, pairs, explanations, support = True)
 
     pairs, scores = cxrgaze.evaluation.merge(pairs, scores)
 
@@ -1554,12 +1554,14 @@ def _runs(
 def _score(
     executor: concurrent.futures.ProcessPoolExecutor,
     pairs: list[cxrgaze.evaluation.Pair],
-    explanations: numpy.typing.NDArray[numpy.floating]
+    explanations: numpy.typing.NDArray[numpy.floating],
+    *,
+    support: bool = False
 ) -> list[dict[str, float]]:
 
     groups = [[index for index, pair in enumerate(pairs) if (pair.disease, pair.certainty) == key] for key in dict.fromkeys((pair.disease, pair.certainty) for pair in pairs)]
     chunks = [group[start:start + _CHUNK] for group in groups for start in range(0, len(group), _CHUNK)]
-    results = executor.map(cxrgaze.evaluation.measure, [[pairs[index] for index in chunk] for chunk in chunks], [explanations[chunk] for chunk in chunks])
+    results = executor.map(functools.partial(cxrgaze.evaluation.measure, support = support), [[pairs[index] for index in chunk] for chunk in chunks], [explanations[chunk] for chunk in chunks])
     scores = dict(zip(itertools.chain.from_iterable(chunks), itertools.chain.from_iterable(results), strict = True))
 
     return [scores[index] for index in range(len(pairs))]

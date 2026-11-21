@@ -109,6 +109,38 @@ def hit(
 
     return float((peaks & mask).sum() / peaks.sum())
 
+def spill(
+    explanation: numpy.typing.NDArray[numpy.floating],
+    support: numpy.typing.NDArray[numpy.bool]
+) -> dict[str, float]:
+
+    """Measures how much of an explanation map lies outside a region of the grid.
+
+    With the support of a lesion prior as the region, this is the part of the
+    map that the primary metric cannot see, as it draws no negatives where
+    the prior is zero (see auc). The shares are taken over the whole grid,
+    padding included, as the primary metric draws its negatives. As in hit,
+    tied maxima count by their share outside the region, and a map without
+    mass counts as constant, its mass spread as its maxima are.
+
+    Args:
+        explanation: Map on the square grid, with rows first and no negative values.
+        support: Pixels of the same grid in the region.
+
+    Returns:
+        The shares by name: mass, of the map's sum outside the region, and
+        peak, of its maxima outside it, each from 0 to 1.
+    """
+
+    outside = ~support
+    peaks = explanation >= explanation.max()
+    total = float(explanation.sum())
+
+    return {
+        'mass': float(explanation[outside].sum()) / total if total > 0 else float(outside.mean()),
+        'peak': float((peaks & outside).sum() / peaks.sum())
+    }
+
 def score(
     explanation: numpy.typing.NDArray[numpy.floating],
     mask: numpy.typing.NDArray[numpy.bool],
