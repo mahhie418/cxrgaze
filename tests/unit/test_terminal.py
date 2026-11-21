@@ -704,6 +704,66 @@ class TestTerminalCommandDiagnose:
         assert output.out == ''
         assert output.err == 'ERROR: Checkpoints of the positive arms are missing: 40; run cxrgaze train --positive for the paired and matched arms first\n'
 
+class TestTerminalCommandProbe:
+
+    def test_checkpoints(
+        self,
+        tmp_path: pathlib.Path,
+        monkeypatch: pytest.MonkeyPatch,
+        capsys: pytest.CaptureFixture[str]
+    ) -> None:
+
+        monkeypatch.chdir(tmp_path)
+        monkeypatch.setenv('CXRGAZE_DATASET_DIRECTORY', str(tmp_path))
+        monkeypatch.setenv('CXRGAZE_COHORT_DIRECTORY', str(tmp_path))
+        monkeypatch.setenv('CXRGAZE_CACHE_DIRECTORY', str(tmp_path))
+        monkeypatch.setenv('CXRGAZE_OUTPUT_DIRECTORY', str(tmp_path))
+
+        assert cxrgaze.terminal.main(['probe', 'test']) == 1
+
+        output = capsys.readouterr()
+
+        assert output.out == ''
+        assert output.err == 'ERROR: Checkpoints of the main runs are missing: 100\n'
+
+    def test_thresholds(
+        self,
+        tmp_path: pathlib.Path,
+        monkeypatch: pytest.MonkeyPatch,
+        capsys: pytest.CaptureFixture[str]
+    ) -> None:
+
+        folders = [os.path.join(arm, '0' if arm == 'free' else '0.3') for arm in (*cxrgaze.training.ARMS, cxrgaze.training.CONTROL)] + [os.path.join('positive', arm, '0.3') for arm in cxrgaze.training.POSITIVE]
+
+        for folder, seed, checkpoint in itertools.product(folders, range(1, 11), ('model', 'last')):
+
+            path = pathlib.Path(os.path.join(tmp_path, 'classifier', folder, str(seed)))
+            path.mkdir(parents = True, exist_ok = True)
+            pathlib.Path(os.path.join(path, f'{checkpoint}.pt')).touch()
+
+        monkeypatch.chdir(tmp_path)
+        monkeypatch.setenv('CXRGAZE_DATASET_DIRECTORY', str(tmp_path))
+        monkeypatch.setenv('CXRGAZE_COHORT_DIRECTORY', str(tmp_path))
+        monkeypatch.setenv('CXRGAZE_CACHE_DIRECTORY', str(tmp_path))
+        monkeypatch.setenv('CXRGAZE_OUTPUT_DIRECTORY', str(tmp_path))
+
+        assert cxrgaze.terminal.main(['probe', 'external']) == 1
+
+        output = capsys.readouterr()
+
+        assert output.out == ''
+        assert output.err == 'ERROR: evaluation/validation/thresholds.json is missing; run cxrgaze evaluate validation first\n'
+
+    def test_target(
+        self,
+        capsys: pytest.CaptureFixture[str]
+    ) -> None:
+
+        with pytest.raises(SystemExit) as exception: cxrgaze.terminal.main(['probe'])
+
+        assert exception.value.code == 2
+        assert 'the following arguments are required: target' in capsys.readouterr().err
+
 class TestTerminalCommandBalance:
 
     def test_report(
