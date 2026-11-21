@@ -55,7 +55,9 @@ The arms include the positive control `ellipse`, trained with the union of each 
 
 The probe command scores the arms, the control arms of `diagnosis/validation/` and the static maps on a set again, beside its evaluation, which it leaves as it is, and bootstraps the scores as the analysis does.
 
-- `estimates.csv`: as `analysis/<set>/estimates.csv`, with the metrics auc, plain, iou and hit, for every map source and for the contrasts of the analysis and of `control.csv`.
+- `estimates.csv`: as `analysis/<set>/estimates.csv`, for every map source and for the contrasts of the analysis and of `control.csv`, with the metrics auc, plain, iou and hit and two more forms of the primary metric:
+  - `smoothed`: with the training lesion prior blurred with a Gaussian and mixed with a uniform share, both chosen by the likelihood of each training patient's masks under the other patients' prior (certainty 3 on REFLACX);
+  - `cross-fitted`: with the mean of the set's own masks from the other patients in place of the training prior, as the shuffled AUC. takes its negatives from the other images of the set.
 
 ## diagnosis/train/
 

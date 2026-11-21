@@ -1,3 +1,5 @@
+import dataclasses
+
 import numpy
 import numpy.typing
 import pytest
@@ -136,6 +138,23 @@ def test_evaluation_map_collection() -> None:
     assert means[0] == pytest.approx({'auc': 0.3, 'pa': 0.5})
     assert means[2] == pytest.approx({'auc': 0.9})
     assert numpy.isnan(list(means[1].values())).all()
+
+def test_evaluation_prior_crossing() -> None:
+
+    masks = [numpy.zeros((4, 4), dtype = numpy.bool) for _ in range(4)]
+    masks[0][0, 0] = True
+    masks[1][1, 0:2] = True
+    masks[2][3, :] = True
+    masks[3][2, 2] = True
+
+    pairs = [dataclasses.replace(pair(disease, 3), mask = mask) for disease, mask in zip(['Atelectasis'] * 3 + ['Pneumothorax'], masks, strict = True)]
+    priors = cxrgaze.evaluation.cross(pairs, ['xxx1', 'xxx1', 'xxx2', 'xxx3'])
+
+    assert priors[0] is not None
+    assert priors[2] is not None
+    assert numpy.allclose(priors[0], masks[2] / 4)
+    assert numpy.allclose(priors[2], (masks[0] + masks[1] / 2) / 2)
+    assert priors[3] is None
 
 def test_evaluation_mask_description() -> None:
 

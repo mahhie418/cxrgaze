@@ -123,8 +123,8 @@ _COMPARISONS = (
 # Localisation scores that the probe command records for each pair, by the names of
 # cxrgaze.localisation.score, and the scores that it bootstraps, with iou at each disease's IoU
 # threshold from validation, each with the label of its printed summary.
-_MEASURES = ('auc', 'plain', *(f'iou {threshold:g}' for threshold in cxrgaze.localisation.THRESHOLDS), 'hit')
-_LABELS = {'auc': 'lesion-prior AUC.', 'plain': 'plain AUC.', 'iou': 'mIoU.', 'hit': 'hit rate'}
+_MEASURES = ('auc', 'smoothed', 'cross-fitted', 'plain', *(f'iou {threshold:g}' for threshold in cxrgaze.localisation.THRESHOLDS), 'hit')
+_LABELS = {'auc': 'lesion-prior AUC.', 'smoothed': 'smoothed-prior AUC.', 'cross-fitted': 'cross-fitted-prior AUC.', 'plain': 'plain AUC.', 'iou': 'mIoU.', 'hit': 'hit rate'}
 
 # Hypotheses on each test set in their fixed order, each a map source minus another: the paired
 # arm against the matched, the shuffled and the averaged arms. The first gives the minimum
@@ -1313,6 +1313,7 @@ def _probe(
         thresholds = {str(label): float(value) for label, value in json.loads(_read(output, 'validation', _THRESHOLDS))['iou'].items()}
 
         samples, images, pairs, statics = _gather(settings, namespace.target)[:4]
+        smoothings = _smooth(settings.cxrgaze_dataset_directory)
 
     except (cxrgaze.configuration.ConfigurationError, cxrgaze.evaluation.EvaluationError, cxrgaze.reflacx.REFLACXError, cxrgaze.split.SplitError, cxrgaze.attributes.MIMICError, cxrgaze.vindrcxr.VinDrCXRError) as error:
 
@@ -1322,7 +1323,8 @@ def _probe(
 
     device = torch.device('cuda' if torch.cuda.is_available() else 'cpu')
 
-    pairs = [dataclasses.replace(pair, priors = {'auc': pair.priors['auc']}) for pair in pairs]
+    crossed = cxrgaze.evaluation.cross(pairs, [samples[pair.sample].patient for pair in pairs])
+    pairs = [dataclasses.replace(pair, priors = {'auc': pair.priors['auc'], **({'smoothed': smoothings[pair.disease].prior} if pair.certainty in (cxrgaze.labels.THRESHOLD, None) else {}), **({} if prior is None else {'cross-fitted': prior})}) for pair, prior in zip(pairs, crossed, strict = True)]
     positions = sorted({pair.sample for pair in pairs})
     rows = [positions.index(pair.sample) for pair in pairs]
     columns = [cxrgaze.labels.DISEASES.index(pair.disease) for pair in pairs]
@@ -1356,6 +1358,7 @@ def _probe(
 
     print(f'{_DIAGNOSIS}/{namespace.target}: {len(samples)} images ({len(patients)} patients), pairs: {', '.join(f'{count}' if certainty is None else f'{count} at certainty >= {certainty}' for certainty, count in collections.Counter(pair.certainty for pair in pairs).items())}, checkpoints: {len(runs)}, static maps: {len(statics)}, device {device.type}')
     print(f'{len(_SEEDS)} seeds, {cxrgaze.bootstrap.REPLICATES} replicates (seed {_SEED}), intervals at {cxrgaze.bootstrap.COVERAGE:.0%}; means over the diseases{f' at certainty >= {primary}' if primary else ''}')
+    print(f'smoothed lesion priors (deviation in pixels, uniform share): {'; '.join(f'{label} {smoothing.deviation:g}, {smoothing.floor:g}' for label, smoothing in smoothings.items())}')
     print()
 
     for estimand, checkpoint in dict.fromkeys((row['estimand'], row['checkpoint']) for row in estimates):
@@ -1586,6 +1589,17 @@ def _sequence(
     _write(pathlib.Path(os.path.join(directory, 'hypotheses.csv')), rows)
 
     return rows
+
+def _smooth(
+    dataset: pathlib.Path
+) -> dict[str, cxrgaze.priors.Smoothing]:
+
+    readings = cxrgaze.reflacx.read(dataset)
+    splits = cxrgaze.split.assign(readings, generator = numpy.random.default_rng(cxrgaze.split.SEED))
+    train = [reading for reading in readings if splits.get(reading.reading) == 'train']
+    ellipses = {reading.reading: cxrgaze.ellipses.read(dataset, reading) for reading in _track(train, 'Reading ellipses')}
+
+    return cxrgaze.priors.smooth(train, ellipses)
 
 def _statics(
     pairs: list[cxrgaze.evaluation.Pair],
