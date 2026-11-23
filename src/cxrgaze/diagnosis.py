@@ -1,3 +1,6 @@
+# SPDX-FileCopyrightText: 2026 Mahiro Sakaue
+# SPDX-License-Identifier: MIT
+
 """Diagnostics of whether the gaze reaches the maps that the evaluation scores."""
 
 import math

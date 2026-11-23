@@ -1,3 +1,6 @@
+# SPDX-FileCopyrightText: 2026 Mahiro Sakaue
+# SPDX-License-Identifier: MIT
+
 """Square padding and resizing of images, with the matching transform of coordinates, and the centre crop that the padding replaces."""
 
 import dataclasses

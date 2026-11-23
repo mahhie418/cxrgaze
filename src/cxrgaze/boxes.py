@@ -1,3 +1,6 @@
+# SPDX-FileCopyrightText: 2026 Mahiro Sakaue
+# SPDX-License-Identifier: MIT
+
 """Boxes of the VinDr-CXR readers and test consensus, and the masks drawn from them."""
 
 import collections.abc

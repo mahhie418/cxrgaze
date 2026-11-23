@@ -90,3 +90,7 @@ uv run pytest
 ```
 
 The tests use small synthetic tables and images, not the datasets.
+
+## Licence
+
+cxrgaze is released under the MIT License. See [LICENSE](https://github.com/mahhie418/cxrgaze/blob/main/LICENSE).

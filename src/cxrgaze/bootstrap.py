@@ -1,3 +1,6 @@
+# SPDX-FileCopyrightText: 2026 Mahiro Sakaue
+# SPDX-License-Identifier: MIT
+
 """Paired two-way bootstrap over patients and seeds: the draws, the scores under them, and their summaries."""
 
 import collections.abc

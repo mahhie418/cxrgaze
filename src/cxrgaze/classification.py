@@ -1,3 +1,6 @@
+# SPDX-FileCopyrightText: 2026 Mahiro Sakaue
+# SPDX-License-Identifier: MIT
+
 """Classification scores of predicted probabilities: AUROC, operating points, Brier scores and calibration curves."""
 
 import numpy

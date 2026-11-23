@@ -1,3 +1,6 @@
+# SPDX-FileCopyrightText: 2026 Mahiro Sakaue
+# SPDX-License-Identifier: MIT
+
 """Images of VinDr-CXR, their conversion from DICOM to JPG, resized once into the cache, and their primary disease labels."""
 
 import collections

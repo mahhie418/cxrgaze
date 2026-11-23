@@ -1,3 +1,6 @@
+# SPDX-FileCopyrightText: 2026 Mahiro Sakaue
+# SPDX-License-Identifier: MIT
+
 """Cohort table of REFLACX readings, written outside the repository."""
 
 import collections.abc
