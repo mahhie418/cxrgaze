@@ -61,6 +61,29 @@ def assign(
 
     return {reading.reading: 'test' if reading.partition == 'test' else folds[reading.patient] for reading in members}
 
+def readers(
+    readings: collections.abc.Sequence[cxrgaze.reflacx.Reading],
+    splits: collections.abc.Mapping[str, Split]
+) -> list[cxrgaze.reflacx.Reading]:
+
+    """Selects the readings of the phases that every radiologist read.
+
+    Patients with a reading in training or validation are left out, so that the
+    cross-reader evaluation scores no patient that a model learnt from. Patients
+    of the test split stay.
+
+    Args:
+        readings: Readings of every phase.
+        splits: Split of each reading of the main phase, as returned by assign.
+
+    Returns:
+        The readings of the other phases whose patients are in neither training nor validation.
+    """
+
+    patients = {reading.patient for reading in readings if splits.get(reading.reading) in ('train', 'validation')}
+
+    return [reading for reading in readings if reading.phase != cxrgaze.reflacx.MAIN and reading.patient not in patients]
+
 def _stratify(
     patients: collections.abc.Mapping[str, set[str]],
     *,

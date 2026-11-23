@@ -137,6 +137,30 @@ def draw(
 
     return heatmap / total if total > 0 else heatmap
 
+def visible(
+    fixation: Fixation,
+    reading: cxrgaze.reflacx.Reading
+) -> float:
+
+    """Measures the share of the image that was on screen during a fixation.
+
+    REFLACX gives the part of the image shown on the screen at the start of
+    each fixation, which zooming and panning change.
+
+    Args:
+        fixation: Fixation of the reading.
+        reading: Reading, for the size of its image.
+
+    Returns:
+        The share of the image's area on screen, from 0 to 1.
+    """
+
+    xmin, ymin, xmax, ymax = fixation.display
+    width = max(min(xmax, reading.width) - max(xmin, 0), 0)
+    height = max(min(ymax, reading.height) - max(ymin, 0), 0)
+
+    return width * height / (reading.width * reading.height)
+
 def _parse(
     row: dict[str, str]
 ) -> Fixation:

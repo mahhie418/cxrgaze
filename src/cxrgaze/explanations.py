@@ -3,6 +3,7 @@
 import numpy
 import numpy.typing
 import torch
+import torch.utils.benchmark
 
 import cxrgaze.classifier
 import cxrgaze.geometry
@@ -10,6 +11,10 @@ import cxrgaze.training
 
 # Cells along each side of a class activation map: DenseNet-121 reduces its 224 input by 32.
 CELLS = 7
+
+# Seconds of repeated drawing that time the maps of one image, so that the median rests on many
+# runs; torch.utils.benchmark stops after 0.2 seconds by default.
+DURATION = 10.
 
 def draw(
     classifier: cxrgaze.classifier.Classifier,
@@ -40,6 +45,28 @@ def draw(
         maps = [torch.nn.functional.interpolate(torch.relu(classifier(cxrgaze.classifier.normalise(torch.from_numpy(images[start:start + cxrgaze.training.BATCH]).unsqueeze(1).to(device)))[1]), size = images.shape[-1], mode = 'bilinear', align_corners = False).cpu().numpy() for start in range(0, len(images), cxrgaze.training.BATCH)]
 
     return numpy.concatenate(maps)
+
+def clock(
+    classifier: cxrgaze.classifier.Classifier
+) -> torch.utils.benchmark.Measurement:
+
+    """Times the drawing of the explanation maps of one image.
+
+    torch.utils.benchmark sizes its blocks of runs in a warm-up, then repeats
+    them for DURATION seconds and waits for the GPU at the end of each block.
+    The drawing includes moving the image to the device and the maps back.
+
+    Args:
+        classifier: Classifier, on the device to run on.
+
+    Returns:
+        The measurement, with the time of one drawing per run.
+    """
+
+    images = numpy.zeros((1, cxrgaze.geometry.SIZE, cxrgaze.geometry.SIZE), dtype = numpy.uint8)
+    timer = torch.utils.benchmark.Timer(stmt = 'draw(classifier, images)', globals = {'draw': draw, 'classifier': classifier, 'images': images}, num_threads = torch.get_num_threads())
+
+    return timer.blocked_autorange(min_run_time = DURATION)
 
 def activate(
     classifier: cxrgaze.classifier.Classifier,

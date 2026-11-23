@@ -38,6 +38,12 @@ def test_classifier_pretrained_head() -> None:
 
     assert torch.allclose(logits, expected, atol = 1e-5)
 
+def test_classifier_operation_count() -> None:
+
+    classifier = cxrgaze.classifier.Classifier(weights = None)
+
+    assert cxrgaze.classifier.count(classifier) == (6953734, 2754762752)
+
 def test_classifier_image_normalisation() -> None:
 
     images = torch.tensor([0, 255], dtype = torch.uint8)

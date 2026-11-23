@@ -1,7 +1,10 @@
 """Lesion priors and static gaze priors drawn from the training readings and images."""
 
 import collections.abc
+import dataclasses
+import itertools
 
+import cv2
 import numpy
 import numpy.typing
 
@@ -12,6 +15,26 @@ import cxrgaze.geometry
 import cxrgaze.labels
 import cxrgaze.reflacx
 import cxrgaze.vindrcxr
+
+# Deviations of the Gaussian blur in pixels of the grid, from none upwards, and shares of the
+# uniform prior among which smooth chooses, each about twice or three times the one before.
+DEVIATIONS = (0., 1., 2., 4., 8., 16., 32., 64.)
+FLOORS = (0.001, 0.003, 0.01, 0.03, 0.1, 0.3)
+
+@dataclasses.dataclass(frozen = True, kw_only = True, slots = True)
+class Smoothing:
+
+    """A lesion prior smoothed as a baseline of fixation locations is (see smooth).
+
+    Attributes:
+        prior: Smoothed prior on the square grid, with rows first, summing to 1.
+        deviation: Standard deviation of the Gaussian blur in pixels of the grid; 0 for none.
+        floor: Share of the uniform prior mixed in; 0 for none.
+    """
+
+    prior: numpy.typing.NDArray[numpy.float64]
+    deviation: float
+    floor: float
 
 def lesion(
     readings: collections.abc.Iterable[cxrgaze.reflacx.Reading],
@@ -55,6 +78,53 @@ def lesion(
             totals[label] += _scale(mask) if normalise else mask
 
     return {label: _scale(total) for label, total in totals.items()}
+
+def smooth(
+    readings: collections.abc.Sequence[cxrgaze.reflacx.Reading],
+    ellipses: collections.abc.Mapping[str, collections.abc.Sequence[cxrgaze.ellipses.Ellipse]],
+    *,
+    certainty: int = cxrgaze.labels.THRESHOLD,
+    size: int = cxrgaze.geometry.SIZE
+) -> dict[str, Smoothing]:
+
+    """Draws the smoothed lesion prior of each primary disease.
+
+    Kümmerer et al. (PNAS 2015) fit their baseline of fixation locations on
+    the fixations of all other images, as a histogram mixed with a uniform
+    share, and chose the bin width and the share by a grid search. Here the
+    lesion prior (see lesion) is blurred with a Gaussian and mixed with a
+    uniform share, with the deviation of DEVIATIONS and the share of FLOORS
+    under which the masks of each patient are most likely given the prior of
+    the other patients' masks: the log-likelihood of each mask, scaled to sum
+    to 1, summed over the patients that are left out in turn.
+
+    Args:
+        readings: Readings to draw from, such as those of the training split.
+        ellipses: Ellipses by reading identifier.
+        certainty: Smallest certainty of a positive reading and of the
+                   ellipses of its mask.
+        size: Side of the grid in pixels.
+
+    Returns:
+        The smoothing of each primary disease; for a disease whose masks come
+        from fewer than two patients, its lesion prior with deviation and share 0.
+    """
+
+    smoothings = {}
+
+    for label in cxrgaze.labels.DISEASES:
+
+        shares: dict[str, numpy.typing.NDArray[numpy.float64]] = {}
+
+        for reading in readings:
+
+            if (reading.certainties[label] or 0) < certainty or not (mask := cxrgaze.ellipses.draw(ellipses[reading.reading], label, reading, certainty = certainty, size = size)).any(): continue
+
+            shares[reading.patient] = shares.get(reading.patient, numpy.zeros((size, size))) + _scale(mask.astype(numpy.float64))
+
+        smoothings[label] = _fit(list(shares.values()), size)
+
+    return smoothings
 
 def box(
     images: collections.abc.Iterable[cxrgaze.vindrcxr.Image],
@@ -130,6 +200,38 @@ def gaze(
             if (reading.certainties[label] or 0) >= cxrgaze.labels.THRESHOLD: totals[label] += heatmap
 
     return _scale(overall), {label: _scale(total) for label, total in totals.items()}
+
+def _blur(
+    prior: numpy.typing.NDArray[numpy.float64],
+    deviation: float
+) -> numpy.typing.NDArray[numpy.float64]:
+
+    if deviation <= 0: return prior
+
+    return numpy.asarray(cv2.GaussianBlur(prior, (0, 0), deviation, borderType = cv2.BORDER_CONSTANT), dtype = numpy.float64)
+
+def _fit(
+    shares: list[numpy.typing.NDArray[numpy.float64]],
+    size: int
+) -> Smoothing:
+
+    total = sum(shares, numpy.zeros((size, size)))
+
+    if len(shares) <= 1: return Smoothing(prior = _scale(total), deviation = 0., floor = 0.)
+
+    likelihoods = dict.fromkeys(itertools.product(DEVIATIONS, FLOORS), 0.)
+
+    for deviation, share in itertools.product(DEVIATIONS, shares):
+
+        rest = _scale(numpy.maximum(_blur(total - share, deviation), 0.))
+
+        weights, values = share[share > 0], rest[share > 0]
+
+        for floor in FLOORS: likelihoods[deviation, floor] += float((weights * numpy.log(values * (1 - floor) + floor / rest.size)).sum())
+
+    deviation, floor = max(likelihoods, key = likelihoods.__getitem__)
+
+    return Smoothing(prior = _scale(_blur(total, deviation)) * (1 - floor) + floor / total.size, deviation = deviation, floor = floor)
 
 def _scale(
     total: numpy.typing.NDArray[numpy.float64]

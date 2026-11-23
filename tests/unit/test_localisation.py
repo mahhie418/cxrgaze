@@ -31,6 +31,12 @@ PEAKS = [
     ([[0., 0., 0., 0.], [0., 0., 0., 0.]], 0.25)
 ]
 
+SPILLS = [
+    ([[3., 0., 0., 0.], [0., 3., 2., 0.]], {'mass': 0.375, 'peak': 0.5}),
+    ([[0., 0., 0., 0.], [0., 1., 1., 1.]], {'mass': 0., 'peak': 0.}),
+    ([[0., 0., 0., 0.], [0., 0., 0., 0.]], {'mass': 0.625, 'peak': 0.625})
+]
+
 def reading(
     identifier: str
 ) -> cxrgaze.reflacx.Reading:
@@ -134,6 +140,17 @@ def test_localisation_hit_share(
 
     assert cxrgaze.localisation.hit(numpy.array(explanation), mask, region) == pytest.approx(expected)
 
+@pytest.mark.parametrize(('explanation', 'expected'), SPILLS)
+def test_localisation_spill_share(
+    explanation: list[list[float]],
+    expected: dict[str, float]
+) -> None:
+
+    support = numpy.zeros((2, 4), dtype = numpy.bool)
+    support[1, 1:] = True
+
+    assert cxrgaze.localisation.spill(numpy.array(explanation), support) == pytest.approx(expected)
+
 def test_localisation_all_scores() -> None:
 
     readings, ellipses = lesions()
@@ -145,7 +162,7 @@ def test_localisation_all_scores() -> None:
 
     scores = cxrgaze.localisation.score(explanation, mask, region, {'auc': prior}, frequency)
 
-    assert list(scores) == ['auc', 'outside', 'plain', 'iou 0.2', 'iou 0.3', 'iou 0.4', 'iou 0.5', 'iou 0.6', 'iou 0.7', 'hit']
+    assert list(scores) == ['auc', 'outside', 'plain', 'iou 0.2', 'iou 0.3', 'iou 0.4', 'iou 0.5', 'iou 0.6', 'iou 0.7', 'iou 0.8', 'hit']
     assert scores['auc'] == cxrgaze.localisation.auc(explanation, mask, prior)
     assert scores['outside'] == cxrgaze.localisation.auc(explanation, mask, frequency * ~mask)
     assert scores['plain'] == cxrgaze.localisation.auc(explanation, mask, (~mask).astype(numpy.float64))

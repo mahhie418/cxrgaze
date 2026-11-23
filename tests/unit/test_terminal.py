@@ -9,6 +9,7 @@ import numpy
 import pytest
 
 import cxrgaze.bootstrap
+import cxrgaze.explanations
 import cxrgaze.labels
 import cxrgaze.localisation
 import cxrgaze.product
@@ -116,7 +117,12 @@ class TestTerminalCommandCohort:
         assert '\n\nvindr-cxr.csv: 3 images (train: 2, test: 1)\n\n' in output.out
         assert 'Enlarged cardiac silhouette positives (2 or more of 3 readers in train): train 1, test 0\n' in output.out
         assert 'Pleural abnormality positives (2 or more of 3 readers in train): train 1, test 1\n' in output.out
-        assert '\n\nboxes: 3 in 1 test images, masks: 2 (test positives), empty: 0\n\n' in output.out
+        assert '\n\nboxes: 3 in 1 test images, masks: 2 (test positives), empty: 0; test images with a box mask of a primary disease: 1 of 1\n\n' in output.out
+        assert '\n\nphase 1: 1 readings of 1 images (1 patients), 1 with gaze\nphase 2: 1 readings of 1 images (1 patients), 0 with gaze\nphase 3: 5 readings of 5 images (4 patients), 5 with gaze\nreaders: phases 1 and 2, left out: 0 images (0 patients) of patients in train or validation\n\n' in output.out
+        assert '\n\ntrain: 4 images (3 patients), 3 with a mask of a primary disease\ntrain images by view: AP 2, PA 2\ntrain images by sex: F 2, M 0, unknown 2\ntrain images by age band: <40 0, 40-59 0, 60-79 1, 80+ 1, unknown 2; age: median 84 (quartiles 81.5 to 86.5)\ntrain fixations: 5 in 4 readings, with part of the image off screen: 1 (20.0%); image share on screen in those: median 0.667 (quartiles 0.667 to 0.667)\n\n' in output.out
+        assert '\n\nvalidation: 0 images (0 patients), 0 with a mask of a primary disease\nvalidation images by view: none\n' in output.out
+        assert '\n\nreaders: 2 images (2 patients), 1 with a mask of a primary disease\n' in output.out
+        assert 'readers images by age band: <40 1, 40-59 1, 60-79 0, 80+ 0, unknown 0; age: median 44.5 (quartiles 37.25 to 51.75)\nreaders fixations: 2 in 1 readings, with part of the image off screen: 0\n\n' in output.out
         assert '\n\nAtelectasis lesion prior: 3 train readings, centre (97.1, 74.7)\nConsolidation lesion prior: 0 train readings\n' in output.out
         assert '\n\nAtelectasis lesion prior (VinDr-CXR boxes): 0 train images\n' in output.out
         assert 'Enlarged cardiac silhouette lesion prior (VinDr-CXR boxes): 1 train images, centre (112.0, 74.5)\n' in output.out
@@ -698,6 +704,66 @@ class TestTerminalCommandDiagnose:
         assert output.out == ''
         assert output.err == 'ERROR: Checkpoints of the positive arms are missing: 40; run cxrgaze train --positive for the paired and matched arms first\n'
 
+class TestTerminalCommandProbe:
+
+    def test_checkpoints(
+        self,
+        tmp_path: pathlib.Path,
+        monkeypatch: pytest.MonkeyPatch,
+        capsys: pytest.CaptureFixture[str]
+    ) -> None:
+
+        monkeypatch.chdir(tmp_path)
+        monkeypatch.setenv('CXRGAZE_DATASET_DIRECTORY', str(tmp_path))
+        monkeypatch.setenv('CXRGAZE_COHORT_DIRECTORY', str(tmp_path))
+        monkeypatch.setenv('CXRGAZE_CACHE_DIRECTORY', str(tmp_path))
+        monkeypatch.setenv('CXRGAZE_OUTPUT_DIRECTORY', str(tmp_path))
+
+        assert cxrgaze.terminal.main(['probe', 'test']) == 1
+
+        output = capsys.readouterr()
+
+        assert output.out == ''
+        assert output.err == 'ERROR: Checkpoints of the main runs are missing: 100\n'
+
+    def test_thresholds(
+        self,
+        tmp_path: pathlib.Path,
+        monkeypatch: pytest.MonkeyPatch,
+        capsys: pytest.CaptureFixture[str]
+    ) -> None:
+
+        folders = [os.path.join(arm, '0' if arm == 'free' else '0.3') for arm in (*cxrgaze.training.ARMS, cxrgaze.training.CONTROL)] + [os.path.join('positive', arm, '0.3') for arm in cxrgaze.training.POSITIVE]
+
+        for folder, seed, checkpoint in itertools.product(folders, range(1, 11), ('model', 'last')):
+
+            path = pathlib.Path(os.path.join(tmp_path, 'classifier', folder, str(seed)))
+            path.mkdir(parents = True, exist_ok = True)
+            pathlib.Path(os.path.join(path, f'{checkpoint}.pt')).touch()
+
+        monkeypatch.chdir(tmp_path)
+        monkeypatch.setenv('CXRGAZE_DATASET_DIRECTORY', str(tmp_path))
+        monkeypatch.setenv('CXRGAZE_COHORT_DIRECTORY', str(tmp_path))
+        monkeypatch.setenv('CXRGAZE_CACHE_DIRECTORY', str(tmp_path))
+        monkeypatch.setenv('CXRGAZE_OUTPUT_DIRECTORY', str(tmp_path))
+
+        assert cxrgaze.terminal.main(['probe', 'external']) == 1
+
+        output = capsys.readouterr()
+
+        assert output.out == ''
+        assert output.err == 'ERROR: evaluation/validation/thresholds.json is missing; run cxrgaze evaluate validation first\n'
+
+    def test_target(
+        self,
+        capsys: pytest.CaptureFixture[str]
+    ) -> None:
+
+        with pytest.raises(SystemExit) as exception: cxrgaze.terminal.main(['probe'])
+
+        assert exception.value.code == 2
+        assert 'the following arguments are required: target' in capsys.readouterr().err
+
 class TestTerminalCommandBalance:
 
     def test_report(
@@ -751,6 +817,24 @@ class TestTerminalCommandBalance:
         assert output.out == ''
         assert output.err == 'ERROR: metadata_phase_1.csv is missing\n'
         assert not pathlib.Path(os.path.join(tmp_path, 'diagnosis')).exists()
+
+class TestTerminalCommandProfile:
+
+    def test_report(
+        self,
+        monkeypatch: pytest.MonkeyPatch,
+        capsys: pytest.CaptureFixture[str]
+    ) -> None:
+
+        monkeypatch.setattr(cxrgaze.explanations, 'DURATION', 0.01)
+
+        assert cxrgaze.terminal.main(['profile']) == 0
+
+        output = capsys.readouterr()
+
+        assert output.out.startswith('classifier: 6953734 trainable parameters, 2.755 billion multiply-accumulate operations on one image of 224 by 224 pixels\nexplanation maps of one image: median ')
+        assert ' runs, device ' in output.out
+        assert output.err == ''
 
 class TestTerminalCommandExport:
 

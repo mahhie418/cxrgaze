@@ -1,5 +1,6 @@
 """Images and positive pairs of an evaluation set, the lesion priors that score them, and the averages of their scores."""
 
+import collections
 import collections.abc
 import dataclasses
 import math
@@ -134,7 +135,9 @@ def weigh(
 
 def measure(
     pairs: collections.abc.Sequence[Pair],
-    explanations: numpy.typing.NDArray[numpy.floating]
+    explanations: numpy.typing.NDArray[numpy.floating],
+    *,
+    support: bool = False
 ) -> list[dict[str, float]]:
 
     """Scores one map of each pair with cxrgaze.localisation.score.
@@ -144,12 +147,55 @@ def measure(
                worker; pairs that share a disease share their priors, which then
                travel once.
         explanations: Map of each pair, with shape (pairs, size, size).
+        support: Whether to add the shares of the map outside the support of
+                 the pair's lesion prior, where no training mask fell and its
+                 pixel frequency is zero (cxrgaze.localisation.spill).
 
     Returns:
         The scores of each pair.
     """
 
-    return [cxrgaze.localisation.score(explanation, pair.mask, pair.region, pair.priors, pair.frequency) for pair, explanation in zip(pairs, explanations, strict = True)]
+    return [cxrgaze.localisation.score(explanation, pair.mask, pair.region, pair.priors, pair.frequency) | (cxrgaze.localisation.spill(explanation, pair.frequency > 0) if support else {}) for pair, explanation in zip(pairs, explanations, strict = True)]
+
+def cross(
+    pairs: collections.abc.Sequence[Pair],
+    patients: collections.abc.Sequence[str]
+) -> list[numpy.typing.NDArray[numpy.float64] | None]:
+
+    """Draws the cross-fitted lesion prior of each pair from the masks of its own set.
+
+    The prior of a pair is the mean, over the pairs of the same disease and
+    certainty from other patients, of their masks scaled to sum to 1. The
+    shuffled AUC draws its negatives from the fixations on the other images
+    of the same set (Bylinskii et al., TPAMI 2019); leaving out the whole
+    patient also keeps out the lesions of the patient's other images, which
+    tend to lie where the pair's own lesion does. A map of location alone then
+    scores about 0.5 on the set as its own lesions lie, where the training
+    prior promises it only for lesions that lie as the training ones do.
+
+    Args:
+        pairs: Pairs of an evaluation set.
+        patients: Patient of each pair.
+
+    Returns:
+        The size by size prior of each pair, with rows first; None for a pair
+        whose disease and certainty no other patient has.
+    """
+
+    keys = [(pair.disease, pair.certainty, patient) for pair, patient in zip(pairs, patients, strict = True)]
+
+    totals = {}
+    owned: dict[tuple[str, int | None, str], numpy.typing.NDArray[numpy.float64]] = {}
+
+    for (disease, certainty, patient), pair in zip(keys, pairs, strict = True):
+
+        share = pair.mask / pair.mask.sum()
+        totals[disease, certainty] = totals.get((disease, certainty), numpy.zeros(share.shape)) + share
+        owned[disease, certainty, patient] = owned.get((disease, certainty, patient), numpy.zeros(share.shape)) + share
+
+    groups = collections.Counter(key[:2] for key in owned)
+
+    return [(rest := numpy.maximum(totals[key[:2]] - owned[key], 0.)) / rest.sum() if groups[key[:2]] > 1 else None for key in keys]
 
 def describe(
     mask: numpy.typing.NDArray[numpy.bool],

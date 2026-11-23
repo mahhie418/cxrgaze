@@ -1,5 +1,8 @@
+import dataclasses
+
 import numpy
 import numpy.typing
+import pytest
 
 import cxrgaze.boxes
 import cxrgaze.ellipses
@@ -95,6 +98,26 @@ def test_priors_lesion_certainty() -> None:
     priors = cxrgaze.priors.lesion(readings, ellipses, certainty = 4, size = 4)
 
     assert numpy.allclose(priors['Atelectasis'], numpy.array(NARROW) / 8)
+
+def test_priors_smoothing_choice() -> None:
+
+    readings = [dataclasses.replace(reading(f'xxx{index}', 5), patient = f'xxx{index}') for index in range(3)]
+    ellipses = {'xxx0': [ellipse(0, 0, 1, 4)], 'xxx1': [ellipse(1, 0, 2, 4)], 'xxx2': [ellipse(2, 0, 3, 4)]}
+    smoothing = cxrgaze.priors.smooth(readings, ellipses, size = 4)['Atelectasis']
+
+    assert smoothing.deviation in cxrgaze.priors.DEVIATIONS[1:]
+    assert smoothing.floor in cxrgaze.priors.FLOORS
+    assert smoothing.prior.sum() == pytest.approx(1.)
+    assert smoothing.prior.min() > 0
+
+def test_priors_smoothing_patient() -> None:
+
+    readings = [reading('xxx1', 5), reading('xxx2', 3)]
+    ellipses = {'xxx1': [ellipse(0, 0, 2, 4)], 'xxx2': [ellipse(0, 0, 4, 4)]}
+    smoothing = cxrgaze.priors.smooth(readings, ellipses, size = 4)['Atelectasis']
+
+    assert (smoothing.deviation, smoothing.floor) == (0., 0.)
+    assert numpy.allclose(smoothing.prior, cxrgaze.priors.lesion(readings, ellipses, size = 4)['Atelectasis'])
 
 def test_priors_box_mean() -> None:
 
