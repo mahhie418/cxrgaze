@@ -8,8 +8,9 @@ import sklearn.metrics
 
 # Thresholds of the min-max scaled map among which CheXlocalize chooses, per disease on
 # validation, the one with the largest mean IoU (Saporta et al., Nat Mach Intell 2022;
-# tune_heatmap_threshold.py).
-THRESHOLDS = (0.2, 0.3, 0.4, 0.5, 0.6, 0.7)
+# tune_heatmap_threshold.py). Its np.arange(0.2, .8, .1) yields 0.8 as well through
+# floating-point rounding, and its docstring lists [0.2, 0.3, ... , 0.8].
+THRESHOLDS = (0.2, 0.3, 0.4, 0.5, 0.6, 0.7, 0.8)
 
 def auc(
     explanation: numpy.typing.NDArray[numpy.floating],

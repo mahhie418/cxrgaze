@@ -108,10 +108,10 @@ def test_evaluation_score_means() -> None:
 def test_evaluation_threshold_choice() -> None:
 
     pairs = [pair('Atelectasis', 3), pair('Pneumothorax', 3)]
-    first = [{'iou 0.2': 0.1, 'iou 0.3': 0.5, 'iou 0.4': 0.5, 'iou 0.5': 0., 'iou 0.6': 0., 'iou 0.7': 0.}, {'iou 0.2': 0., 'iou 0.3': 0., 'iou 0.4': 0., 'iou 0.5': 0., 'iou 0.6': 0., 'iou 0.7': 0.2}]
-    second = [{'iou 0.2': 0.1, 'iou 0.3': 0.1, 'iou 0.4': 0.3, 'iou 0.5': 0., 'iou 0.6': 0., 'iou 0.7': 0.}, {'iou 0.2': 0., 'iou 0.3': 0., 'iou 0.4': 0., 'iou 0.5': 0., 'iou 0.6': 0., 'iou 0.7': 0.}]
+    first = [{'iou 0.2': 0.1, 'iou 0.3': 0.5, 'iou 0.4': 0.5, 'iou 0.5': 0., 'iou 0.6': 0., 'iou 0.7': 0., 'iou 0.8': 0.}, {'iou 0.2': 0., 'iou 0.3': 0., 'iou 0.4': 0., 'iou 0.5': 0., 'iou 0.6': 0., 'iou 0.7': 0., 'iou 0.8': 0.2}]
+    second = [{'iou 0.2': 0.1, 'iou 0.3': 0.1, 'iou 0.4': 0.3, 'iou 0.5': 0., 'iou 0.6': 0., 'iou 0.7': 0., 'iou 0.8': 0.}, {'iou 0.2': 0., 'iou 0.3': 0., 'iou 0.4': 0., 'iou 0.5': 0., 'iou 0.6': 0., 'iou 0.7': 0., 'iou 0.8': 0.}]
 
-    assert cxrgaze.evaluation.choose(pairs, [first, second], 3) == {'Atelectasis': 0.4, 'Pneumothorax': 0.7}
+    assert cxrgaze.evaluation.choose(pairs, [first, second], 3) == {'Atelectasis': 0.4, 'Pneumothorax': 0.8}
 
 @pytest.mark.parametrize('certainties', MAJORITIES)
 def test_evaluation_reader_majority(

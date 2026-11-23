@@ -162,7 +162,7 @@ def test_localisation_all_scores() -> None:
 
     scores = cxrgaze.localisation.score(explanation, mask, region, {'auc': prior}, frequency)
 
-    assert list(scores) == ['auc', 'outside', 'plain', 'iou 0.2', 'iou 0.3', 'iou 0.4', 'iou 0.5', 'iou 0.6', 'iou 0.7', 'hit']
+    assert list(scores) == ['auc', 'outside', 'plain', 'iou 0.2', 'iou 0.3', 'iou 0.4', 'iou 0.5', 'iou 0.6', 'iou 0.7', 'iou 0.8', 'hit']
     assert scores['auc'] == cxrgaze.localisation.auc(explanation, mask, prior)
     assert scores['outside'] == cxrgaze.localisation.auc(explanation, mask, frequency * ~mask)
     assert scores['plain'] == cxrgaze.localisation.auc(explanation, mask, (~mask).astype(numpy.float64))
