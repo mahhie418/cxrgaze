@@ -1,3 +1,6 @@
+# SPDX-FileCopyrightText: 2026 Mahiro Sakaue
+# SPDX-License-Identifier: MIT
+
 """Loss that aligns the spatial attention of a classifier with a reading's gaze."""
 
 import torch

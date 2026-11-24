@@ -1,3 +1,6 @@
+# SPDX-FileCopyrightText: 2026 Mahiro Sakaue
+# SPDX-License-Identifier: MIT
+
 """Readings of REFLACX and the MIMIC-CXR-JPG images they refer to, resized once into the cache."""
 
 import csv

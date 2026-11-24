@@ -1,3 +1,6 @@
+# SPDX-FileCopyrightText: 2026 Mahiro Sakaue
+# SPDX-License-Identifier: MIT
+
 """Aggregates that may leave the server: the files of every evaluation and analysis without their per-image rows, with a description of their columns."""
 
 import os

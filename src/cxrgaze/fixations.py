@@ -1,3 +1,6 @@
+# SPDX-FileCopyrightText: 2026 Mahiro Sakaue
+# SPDX-License-Identifier: MIT
+
 """Fixations of REFLACX readings and the gaze heatmaps drawn from them."""
 
 import collections.abc

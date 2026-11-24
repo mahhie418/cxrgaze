@@ -1,3 +1,6 @@
+# SPDX-FileCopyrightText: 2026 Mahiro Sakaue
+# SPDX-License-Identifier: MIT
+
 """Lesion priors and static gaze priors drawn from the training readings and images."""
 
 import collections.abc

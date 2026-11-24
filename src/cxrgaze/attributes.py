@@ -1,3 +1,6 @@
+# SPDX-FileCopyrightText: 2026 Mahiro Sakaue
+# SPDX-License-Identifier: MIT
+
 """View position from MIMIC-CXR-JPG and sex and age from MIMIC-IV for REFLACX readings."""
 
 import bisect

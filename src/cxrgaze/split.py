@@ -1,3 +1,6 @@
+# SPDX-FileCopyrightText: 2026 Mahiro Sakaue
+# SPDX-License-Identifier: MIT
+
 """Patient-level split of the main REFLACX phase into training, validation and test."""
 
 import collections

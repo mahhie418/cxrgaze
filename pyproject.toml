@@ -3,6 +3,8 @@ name = "cxrgaze"
 version = "0.1.0"
 description = "Validates whether image-specific gaze information improves chest X-ray localisation."
 readme = "README.md"
+license = "MIT"
+license-files = ["LICENSE"]
 authors = [
     { name = "Mahiro Sakaue", email = "ss26996k@st.omu.ac.jp" }
 ]
@@ -34,7 +36,7 @@ src = ["src", "scripts"]
 [tool.ruff.lint]
 select = ["ALL"]
 ignore = [
-    "CPY", "EM", "INP", "TC", "TRY",
+    "EM", "INP", "TC", "TRY",
     "COM812", "D201", "D202", "D211", "E501", "E701", "ICN001", "PTH118"
 ]
 
@@ -46,6 +48,9 @@ ignore = [
     "D",
     "PLR2004", "S101"
 ]
+
+[tool.ruff.lint.flake8-copyright]
+notice-rgx = "SPDX-FileCopyrightText: \\d{4}"
 
 [tool.ruff.lint.flake8-quotes]
 inline-quotes = "single"
@@ -73,6 +78,7 @@ extra-paths = ["scripts"]
 dev = [
     "pre-commit>=4.7.0",
     "pytest>=9.2.0",
+    "reuse[charset-normalizer]>=6.3.0",
     "ruff>=0.17.3",
     "ty>=0.0.95",
 ]

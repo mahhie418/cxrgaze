@@ -1,3 +1,6 @@
+# SPDX-FileCopyrightText: 2026 Mahiro Sakaue
+# SPDX-License-Identifier: MIT
+
 """Images and positive pairs of an evaluation set, the lesion priors that score them, and the averages of their scores."""
 
 import collections

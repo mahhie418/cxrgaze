@@ -1,3 +1,6 @@
+# SPDX-FileCopyrightText: 2026 Mahiro Sakaue
+# SPDX-License-Identifier: MIT
+
 """Abnormality ellipses of REFLACX readings and the masks drawn from them."""
 
 import collections.abc
